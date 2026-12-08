@@ -14,6 +14,8 @@ export type SandboxStatus = 'STARTING' | 'RUNNING' | 'STOPPED' | 'FAILED' | 'DEG
 export type SandboxKind = 'xvfb_vnc' | 'xpra';
 export type BrowserEngine = 'chromium' | 'cloakbrowser' | 'camoufox' | 'fingerprint-chromium';
 export type AccessTicketMode = 'one_time' | 'reusable' | 'permanent';
+export type CookieSameSite = 'Strict' | 'Lax' | 'None';
+export type StateImportMode = 'merge' | 'replace';
 export type ScreenshotFormat = 'png' | 'jpeg' | 'webp';
 export type ScreenshotType = 'window' | 'page';
 export type MouseButton = 'left' | 'middle' | 'right';
@@ -260,10 +262,64 @@ export interface DownloadFileResponse {
   contentType: string | null;
 }
 
+export interface CookieItem {
+  name: string;
+  value: string;
+  domain: string;
+  path?: string;
+  expires?: number;
+  httpOnly?: boolean;
+  secure?: boolean;
+  sameSite?: CookieSameSite;
+  partitionKey?: string | Record<string, unknown> | null;
+}
+
+export interface LocalStorageItem {
+  name: string;
+  value: string;
+}
+
+export interface OriginState {
+  origin: string;
+  localStorage: LocalStorageItem[];
+}
+
+export interface SessionState {
+  version?: 1;
+  exported_at?: string | null;
+  browser_engine?: string | null;
+  urls?: string[];
+  cookies: CookieItem[];
+  origins?: OriginState[];
+}
+
+export interface ImportStateOptions {
+  mode?: StateImportMode;
+  restore_url?: string;
+  inject_local_storage?: boolean;
+}
+
+export interface ImportStateResponse {
+  mode: StateImportMode;
+  cookies_imported: number;
+  cookies_failed: number;
+  origins_imported: number;
+  origins_skipped: number;
+  local_storage_items_imported: number;
+  restored_url: string | null;
+  warnings: string[];
+}
+
+export interface WaitForSandboxReadyOptions {
+  timeoutMs?: number;
+  pollIntervalMs?: number;
+}
+
 interface RequestOptions {
   body?: BodyInit | object;
   headers?: HeadersInit;
   query?: Record<string, string | number | boolean | undefined>;
+  signal?: AbortSignal;
 }
 
 function toBinaryPayload(data: Blob | ArrayBuffer | ArrayBufferView): BlobPart {
@@ -302,8 +358,10 @@ export class VergeClient {
     });
   }
 
-  getSandbox(idOrAlias: string): Promise<SandboxResponse> {
-    return this.requestJson<SandboxResponse>('GET', `/sandbox/${encodeURIComponent(idOrAlias)}`);
+  getSandbox(idOrAlias: string, options: { signal?: AbortSignal } = {}): Promise<SandboxResponse> {
+    return this.requestJson<SandboxResponse>('GET', `/sandbox/${encodeURIComponent(idOrAlias)}`, {
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
+    });
   }
 
   updateSandbox(idOrAlias: string, payload: UpdateSandboxPayload): Promise<SandboxResponse> {
@@ -331,6 +389,69 @@ export class VergeClient {
 
   browserCommand(idOrAlias: string, payload: JsonObject): Promise<JsonObject> {
     return this.requestJson<JsonObject>('POST', `/sandbox/${encodeURIComponent(idOrAlias)}/browser/command`, { body: payload });
+  }
+
+  exportState(
+    idOrAlias: string,
+    options: { include_local_storage?: boolean } = {},
+  ): Promise<SessionState> {
+    return this.requestJson<SessionState>('GET', `/sandbox/${encodeURIComponent(idOrAlias)}/state`, {
+      query: {
+        include_local_storage: options.include_local_storage ?? true,
+      },
+    });
+  }
+
+  importState(
+    idOrAlias: string,
+    state: SessionState,
+    options: ImportStateOptions = {},
+  ): Promise<ImportStateResponse> {
+    return this.requestJson<ImportStateResponse>('POST', `/sandbox/${encodeURIComponent(idOrAlias)}/state`, {
+      body: {
+        state,
+        mode: options.mode ?? 'merge',
+        inject_local_storage: options.inject_local_storage ?? true,
+        ...(options.restore_url !== undefined ? { restore_url: options.restore_url } : {}),
+      },
+    });
+  }
+
+  async waitForSandboxReady(
+    idOrAlias: string,
+    options: WaitForSandboxReadyOptions = {},
+  ): Promise<SandboxResponse> {
+    const timeoutMs = options.timeoutMs ?? 60_000;
+    const pollIntervalMs = options.pollIntervalMs ?? 1_000;
+    const deadline = Date.now() + timeoutMs;
+    while (true) {
+      const remainingBefore = deadline - Date.now();
+      if (remainingBefore <= 0) {
+        throw new VergeServerError(`timed out waiting for sandbox '${idOrAlias}' to become ready`);
+      }
+      let sandbox: SandboxResponse;
+      try {
+        sandbox = await this.getSandbox(idOrAlias, {
+          signal: AbortSignal.timeout(remainingBefore),
+        });
+      } catch (error) {
+        if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+          throw new VergeServerError(`timed out waiting for sandbox '${idOrAlias}' to become ready`);
+        }
+        throw error;
+      }
+      if (sandbox.status === 'RUNNING') {
+        return sandbox;
+      }
+      if (sandbox.status === 'FAILED' || sandbox.status === 'DEGRADED' || sandbox.status === 'STOPPED') {
+        throw new VergeConflictError(`sandbox entered status ${sandbox.status} while waiting to become ready`);
+      }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        throw new VergeServerError(`timed out waiting for sandbox '${idOrAlias}' to become ready`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, Math.min(pollIntervalMs, remaining)));
+    }
   }
 
   getBrowserInfo(idOrAlias: string): Promise<BrowserInfoResponse> {
@@ -461,6 +582,9 @@ export class VergeClient {
     headers.set('Authorization', `Bearer ${this.token}`);
 
     const init: RequestInit = { method, headers };
+    if (options.signal !== undefined) {
+      init.signal = options.signal;
+    }
     if (options.body !== undefined) {
       if (
         typeof options.body === 'string'

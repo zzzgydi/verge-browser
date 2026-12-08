@@ -1,11 +1,25 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import suppress
 import json
+import os
+from pathlib import Path
+import secrets
 import sys
 from typing import Any
+from urllib.parse import urlparse
 
-from verge_browser import VergeAuthError, VergeClient, VergeConfigError, VergeConflictError, VergeNotFoundError, VergeServerError, VergeValidationError
+from verge_browser import (
+    VergeAuthError,
+    VergeClient,
+    VergeConfigError,
+    VergeConflictError,
+    VergeError,
+    VergeNotFoundError,
+    VergeServerError,
+    VergeValidationError,
+)
 
 EXIT_OK = 0
 EXIT_SERVER = 1
@@ -51,6 +65,9 @@ def build_parser() -> argparse.ArgumentParser:
     create.add_argument("--http-proxy", default=None, dest="http_proxy")
     create.add_argument("--https-proxy", default=None, dest="https_proxy")
     create.add_argument("--no-proxy", default=None, dest="no_proxy")
+    create.add_argument("--state-file", default=None, dest="state_file")
+    create.add_argument("--state-mode", default="merge", choices=["merge", "replace"], dest="state_mode")
+    create.add_argument("--restore-url", default=None, dest="restore_url")
 
     get_cmd = sandbox_subparsers.add_parser("get", parents=[parent_parser])
     get_cmd.add_argument("id_or_alias")
@@ -126,6 +143,22 @@ def build_parser() -> argparse.ArgumentParser:
     rm.add_argument("id_or_alias")
     rm.add_argument("path")
 
+    # State subcommand
+    state = subparsers.add_parser("state", parents=[parent_parser])
+    state_subparsers = state.add_subparsers(dest="state_command", required=True)
+
+    state_export = state_subparsers.add_parser("export", parents=[parent_parser])
+    state_export.add_argument("id_or_alias")
+    state_export.add_argument("--output", default=None, help="Write state JSON to file (0600)")
+    state_export.add_argument("--no-local-storage", action="store_true", default=False, dest="no_local_storage")
+
+    state_import = state_subparsers.add_parser("import", parents=[parent_parser])
+    state_import.add_argument("id_or_alias")
+    state_import.add_argument("--input", required=True, help="JSON file containing session state")
+    state_import.add_argument("--mode", default="merge", choices=["merge", "replace"])
+    state_import.add_argument("--restore-url", default=None, dest="restore_url")
+    state_import.add_argument("--no-local-storage", action="store_true", default=False, dest="no_local_storage")
+
     return parser
 
 
@@ -141,7 +174,8 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         result = _dispatch(client, args)
-        _emit_result(result, json_output)
+        force_json = args.command == "state" and args.state_command == "export" and not args.output
+        _emit_result(result, json_output or force_json)
         return EXIT_OK
     except VergeConfigError as exc:
         return _emit_error(str(exc), EXIT_CONFIG, json_output)
@@ -218,13 +252,40 @@ def _dispatch(client: VergeClient, args: argparse.Namespace) -> Any:
             return client.delete_file(args.id_or_alias, args.path)
         raise VergeConfigError(f"unsupported files command: {args.files_command}")
 
+    if args.command == "state":
+        if args.state_command == "export":
+            exported = client.export_state(args.id_or_alias, include_local_storage=not args.no_local_storage)
+            if args.output:
+                target = _write_secret_json_file(args.output, exported)
+                return {
+                    "output": str(target),
+                    "browser_engine": exported.get("browser_engine"),
+                    "cookies": len(exported.get("cookies") or []),
+                    "origins": len(exported.get("origins") or []),
+                    "urls": exported.get("urls") or [],
+                }
+            return exported
+        if args.state_command == "import":
+            state_payload = _load_state_file(args.input)
+            return client.import_state(
+                args.id_or_alias,
+                state_payload,
+                mode=args.mode,
+                restore_url=args.restore_url,
+                inject_local_storage=not args.no_local_storage,
+            )
+        raise VergeConfigError(f"unsupported state command: {args.state_command}")
+
     if args.command != "sandbox":
         raise VergeConfigError(f"unsupported command: {args.command}")
 
     if args.sandbox_command == "list":
         return client.list_sandboxes()
     if args.sandbox_command == "create":
-        return client.create_sandbox(
+        state_payload: dict[str, Any] | None = None
+        if args.state_file:
+            state_payload = _load_state_file(args.state_file)
+        sandbox = client.create_sandbox(
             alias=args.alias,
             kind=args.kind,
             browser_engine=args.browser_engine,
@@ -240,6 +301,21 @@ def _dispatch(client: VergeClient, args: argparse.Namespace) -> Any:
             https_proxy=args.https_proxy,
             no_proxy=args.no_proxy,
         )
+        if state_payload is not None:
+            sandbox_id = str(sandbox["id"])
+            try:
+                if sandbox.get("status") == "STARTING":
+                    sandbox = client.wait_for_sandbox_ready(sandbox_id)
+                import_result = client.import_state(
+                    sandbox_id,
+                    state_payload,
+                    mode=args.state_mode,
+                    restore_url=args.restore_url,
+                )
+            except VergeError as exc:
+                raise type(exc)(f"sandbox '{sandbox_id}' was created, but state import failed: {exc}") from exc
+            return {**sandbox, "state_import": import_result}
+        return sandbox
     if args.sandbox_command == "get":
         return client.get_sandbox(args.id_or_alias)
     if args.sandbox_command == "update":
@@ -257,6 +333,106 @@ def _dispatch(client: VergeClient, args: argparse.Namespace) -> Any:
     if args.sandbox_command == "session":
         return client.get_session_url(args.id_or_alias, mode=args.mode, ttl_sec=args.ttl_sec)
     raise VergeConfigError(f"unsupported sandbox command: {args.sandbox_command}")
+
+
+def _is_valid_http_origin(value: Any) -> bool:
+    if not isinstance(value, str) or not value:
+        return False
+    parsed = urlparse(value)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+        return False
+    try:
+        _ = parsed.port
+    except ValueError:
+        return False
+    return (
+        parsed.username is None
+        and parsed.password is None
+        and parsed.path == ""
+        and parsed.params == ""
+        and parsed.query == ""
+        and parsed.fragment == ""
+    )
+
+
+def _load_state_file(path: str) -> dict[str, Any]:
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            payload = json.load(handle)
+    except OSError as exc:
+        raise VergeConfigError(f"state file is not readable: {path}") from exc
+    except json.JSONDecodeError as exc:
+        raise VergeConfigError(f"state file is not valid JSON: {path}") from exc
+    if not isinstance(payload, dict):
+        raise VergeConfigError("state file must contain a JSON object")
+    if "version" in payload and (isinstance(payload["version"], bool) or payload["version"] != 1):
+        raise VergeConfigError("state file 'version' must be 1")
+    if "cookies" in payload:
+        cookies = payload["cookies"]
+        if not isinstance(cookies, list):
+            raise VergeConfigError("state file 'cookies' must be a list")
+        for idx, cookie in enumerate(cookies):
+            if not isinstance(cookie, dict):
+                raise VergeConfigError(f"state file 'cookies[{idx}]' must be an object")
+            if not isinstance(cookie.get("name"), str) or not cookie["name"]:
+                raise VergeConfigError(f"state file 'cookies[{idx}].name' must be a non-empty string")
+            if not isinstance(cookie.get("domain"), str) or not cookie["domain"]:
+                raise VergeConfigError(f"state file 'cookies[{idx}].domain' must be a non-empty string")
+            if "value" in cookie and not isinstance(cookie["value"], str):
+                raise VergeConfigError(f"state file 'cookies[{idx}].value' must be a string")
+    if "origins" in payload:
+        origins = payload["origins"]
+        if not isinstance(origins, list):
+            raise VergeConfigError("state file 'origins' must be a list")
+        for idx, origin_entry in enumerate(origins):
+            if not isinstance(origin_entry, dict):
+                raise VergeConfigError(f"state file 'origins[{idx}]' must be an object")
+            if not _is_valid_http_origin(origin_entry.get("origin")):
+                raise VergeConfigError(
+                    f"state file 'origins[{idx}].origin' must be a valid http:// or https:// origin"
+                )
+            if "localStorage" in origin_entry:
+                items = origin_entry["localStorage"]
+                if not isinstance(items, list):
+                    raise VergeConfigError(f"state file 'origins[{idx}].localStorage' must be a list")
+                for item_idx, item in enumerate(items):
+                    if not isinstance(item, dict):
+                        raise VergeConfigError(
+                            f"state file 'origins[{idx}].localStorage[{item_idx}]' must be an object"
+                        )
+                    if not isinstance(item.get("name"), str):
+                        raise VergeConfigError(
+                            f"state file 'origins[{idx}].localStorage[{item_idx}].name' must be a string"
+                        )
+                    if "value" in item and not isinstance(item["value"], str):
+                        raise VergeConfigError(
+                            f"state file 'origins[{idx}].localStorage[{item_idx}].value' must be a string"
+                        )
+    return payload
+
+
+def _write_secret_json_file(path: str, payload: dict[str, Any]) -> Path:
+    target = Path(path).resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    data = (json.dumps(payload, ensure_ascii=True, indent=2) + "\n").encode("utf-8")
+    tmp_path = target.parent / f".{target.name}.{os.getpid()}.{secrets.token_hex(8)}.tmp"
+    fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            fd = -1
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(str(tmp_path), 0o600)
+        os.replace(str(tmp_path), str(target))
+    except Exception:
+        if fd >= 0:
+            with suppress(OSError):
+                os.close(fd)
+        with suppress(OSError):
+            tmp_path.unlink()
+        raise
+    return target
 
 
 def _emit_result(result: Any, json_output: bool) -> None:

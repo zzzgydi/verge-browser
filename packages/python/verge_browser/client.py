@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import time
 from typing import Any
 from urllib.parse import quote
 
@@ -119,6 +120,51 @@ class VergeClient:
     def browser_command(self, id_or_alias: str, command: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", f"/sandbox/{quote(id_or_alias, safe='')}/browser/command", json=command)
 
+    def export_state(self, id_or_alias: str, *, include_local_storage: bool = True) -> dict[str, Any]:
+        return self._request(
+            "GET",
+            f"/sandbox/{quote(id_or_alias, safe='')}/state",
+            params={"include_local_storage": include_local_storage},
+        )
+
+    def import_state(
+        self,
+        id_or_alias: str,
+        state: dict[str, Any],
+        *,
+        mode: str = "merge",
+        restore_url: str | None = None,
+        inject_local_storage: bool = True,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "state": state,
+            "mode": mode,
+            "inject_local_storage": inject_local_storage,
+        }
+        if restore_url is not None:
+            payload["restore_url"] = restore_url
+        return self._request("POST", f"/sandbox/{quote(id_or_alias, safe='')}/state", json=payload)
+
+    def wait_for_sandbox_ready(
+        self,
+        id_or_alias: str,
+        *,
+        timeout_sec: float = 60.0,
+        poll_interval_sec: float = 1.0,
+    ) -> dict[str, Any]:
+        deadline = time.monotonic() + timeout_sec
+        while True:
+            sandbox = self.get_sandbox(id_or_alias)
+            status = sandbox.get("status")
+            if status == "RUNNING":
+                return sandbox
+            if status in {"FAILED", "DEGRADED", "STOPPED"}:
+                raise VergeConflictError(f"sandbox entered status {status} while waiting to become ready")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise VergeServerError(f"timed out waiting for sandbox '{id_or_alias}' to become ready")
+            time.sleep(min(poll_interval_sec, remaining))
+
     def get_browser_info(self, id_or_alias: str) -> dict[str, Any]:
         return self.get_sandbox(id_or_alias)["browser"]
 
@@ -196,6 +242,8 @@ class VergeClient:
             raise VergeNotFoundError(detail or "resource not found")
         if response.status_code == 409:
             raise VergeConflictError(detail or "request conflict")
+        if response.status_code == 413:
+            raise VergeValidationError(detail or "payload too large")
         if response.status_code == 422:
             raise VergeValidationError(detail or "validation failed")
         raise VergeServerError(f"{response.status_code}: {detail or 'request failed'}")

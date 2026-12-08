@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { constants as fsConstants } from "node:fs";
+import { mkdir, open, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, resolve } from "node:path";
 import { cac } from "cac";
 
@@ -7,12 +9,15 @@ import {
   VergeClient,
   type BrowserActionsPayload,
   type JsonObject,
+  type SessionState,
+  type StateImportMode,
   type VergeClientOptions,
 } from "./client.js";
 import {
   VergeAuthError,
   VergeConfigError,
   VergeConflictError,
+  VergeError,
   VergeNotFoundError,
   VergeServerError,
   VergeValidationError,
@@ -50,6 +55,17 @@ interface SandboxOptions extends GlobalOptions {
   metadata?: string;
   mode?: "one_time" | "reusable" | "permanent";
   ttlSec?: number;
+  stateFile?: string;
+  stateMode?: string;
+  restoreUrl?: string;
+}
+
+interface StateOptions extends GlobalOptions {
+  output?: string;
+  input?: string;
+  mode?: string;
+  restoreUrl?: string;
+  localStorage?: boolean;
 }
 
 interface BrowserScreenshotOptions extends GlobalOptions {
@@ -97,9 +113,12 @@ const VALUE_OPTIONS = new Map<string, string>([
   ["--fingerprint-seed", "--fingerprint-seed <seed>"],
   ["--timezone", "--timezone <timezone>"],
   ["--locale", "--locale <locale>"],
+  ["--state-file", "--state-file <path>"],
+  ["--state-mode", "--state-mode <mode>"],
+  ["--restore-url", "--restore-url <url>"],
 ]);
 
-const TOP_LEVEL_COMMANDS = new Set(["sandbox", "browser", "files"]);
+const TOP_LEVEL_COMMANDS = new Set(["sandbox", "browser", "files", "state"]);
 
 const defaultIo: CliIo = {
   stdout: { log: (message) => console.log(message) },
@@ -198,6 +217,134 @@ async function writeOutputFile(
   return target;
 }
 
+async function writeSecretJsonFile(
+  path: string,
+  payload: unknown,
+): Promise<string> {
+  const target = resolve(path);
+  const parent = dirname(target);
+  await mkdir(parent, { recursive: true });
+  const tempPath = resolve(
+    parent,
+    `.${basename(target)}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`,
+  );
+  const flags = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL;
+  let handle: Awaited<ReturnType<typeof open>> | null = null;
+  try {
+    handle = await open(tempPath, flags, 0o600);
+    await handle.writeFile(`${JSON.stringify(payload, null, 2)}\n`, "utf8");
+    await handle.chmod(0o600);
+    await handle.sync();
+    await handle.close();
+    handle = null;
+    await rename(tempPath, target);
+    return target;
+  } catch (error) {
+    if (handle !== null) {
+      await handle.close().catch(() => {});
+    }
+    await unlink(tempPath).catch(() => {});
+    throw error;
+  }
+}
+
+function parseStateImportMode(
+  name: "--mode" | "--state-mode",
+  value: string | undefined,
+): StateImportMode {
+  if (value === undefined) return "merge";
+  if (value === "merge" || value === "replace") return value;
+  throw new VergeConfigError(`option \`${name}\` must be 'merge' or 'replace'`);
+}
+
+function isValidHttpOrigin(value: unknown): boolean {
+  if (typeof value !== "string" || value.length === 0) return false;
+  if (/[/?#]/.test(value.replace(/^https?:\/\//i, ""))) return false;
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    if (!parsed.hostname) return false;
+    if (parsed.username || parsed.password || parsed.search || parsed.hash) return false;
+    return parsed.pathname === "/";
+  } catch {
+    return false;
+  }
+}
+
+async function loadStateFile(path: string, label: string): Promise<SessionState> {
+  const parsed = await readJsonFile<unknown>(path, label);
+  if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") {
+    throw new VergeConfigError(`${label} must contain a JSON object`);
+  }
+  const record = parsed as Record<string, unknown>;
+  if (record.version !== undefined && record.version !== 1) {
+    throw new VergeConfigError(`${label} 'version' must be 1`);
+  }
+  if (record.cookies !== undefined) {
+    if (!Array.isArray(record.cookies)) {
+      throw new VergeConfigError(`${label} 'cookies' must be a list`);
+    }
+    for (let i = 0; i < record.cookies.length; i += 1) {
+      const cookie = record.cookies[i];
+      if (!cookie || Array.isArray(cookie) || typeof cookie !== "object") {
+        throw new VergeConfigError(`${label} 'cookies[${i}]' must be an object`);
+      }
+      const c = cookie as Record<string, unknown>;
+      if (typeof c.name !== "string" || c.name.length === 0) {
+        throw new VergeConfigError(`${label} 'cookies[${i}].name' must be a non-empty string`);
+      }
+      if (typeof c.domain !== "string" || c.domain.length === 0) {
+        throw new VergeConfigError(`${label} 'cookies[${i}].domain' must be a non-empty string`);
+      }
+      if (c.value !== undefined && typeof c.value !== "string") {
+        throw new VergeConfigError(`${label} 'cookies[${i}].value' must be a string`);
+      }
+    }
+  }
+  if (record.origins !== undefined) {
+    if (!Array.isArray(record.origins)) {
+      throw new VergeConfigError(`${label} 'origins' must be a list`);
+    }
+    for (let i = 0; i < record.origins.length; i += 1) {
+      const entry = record.origins[i];
+      if (!entry || Array.isArray(entry) || typeof entry !== "object") {
+        throw new VergeConfigError(`${label} 'origins[${i}]' must be an object`);
+      }
+      const o = entry as Record<string, unknown>;
+      if (!isValidHttpOrigin(o.origin)) {
+        throw new VergeConfigError(
+          `${label} 'origins[${i}].origin' must be a valid http:// or https:// origin`,
+        );
+      }
+      if (o.localStorage !== undefined) {
+        if (!Array.isArray(o.localStorage)) {
+          throw new VergeConfigError(`${label} 'origins[${i}].localStorage' must be a list`);
+        }
+        for (let j = 0; j < o.localStorage.length; j += 1) {
+          const item = o.localStorage[j];
+          if (!item || Array.isArray(item) || typeof item !== "object") {
+            throw new VergeConfigError(
+              `${label} 'origins[${i}].localStorage[${j}]' must be an object`,
+            );
+          }
+          const kv = item as Record<string, unknown>;
+          if (typeof kv.name !== "string") {
+            throw new VergeConfigError(
+              `${label} 'origins[${i}].localStorage[${j}].name' must be a string`,
+            );
+          }
+          if (kv.value !== undefined && typeof kv.value !== "string") {
+            throw new VergeConfigError(
+              `${label} 'origins[${i}].localStorage[${j}].value' must be a string`,
+            );
+          }
+        }
+      }
+    }
+  }
+  return record as unknown as SessionState;
+}
+
 async function loadCliVersion(): Promise<string> {
   try {
     const packageJsonPath = new URL("../../package.json", import.meta.url);
@@ -251,6 +398,9 @@ function createCli(
     .option("--metadata <json>", "Sandbox metadata as JSON object")
     .option("--mode <mode>", "Ticket mode: one_time, reusable, or permanent")
     .option("--ttl-sec <seconds>", "Ticket lifetime in seconds", { type: ["number"] })
+    .option("--state-file <path>", "Import session state JSON file after sandbox creation")
+    .option("--state-mode <mode>", "State import mode: merge or replace")
+    .option("--restore-url <url>", "URL to open after importing session state")
     .action(
       async (
         action: string,
@@ -271,7 +421,11 @@ function createCli(
             "--metadata",
             options.metadata,
           );
-          return client.createSandbox({
+          const stateMode = parseStateImportMode("--state-mode", options.stateMode);
+          const statePayload = options.stateFile
+            ? await loadStateFile(options.stateFile, "option `--state-file`")
+            : undefined;
+          let sandbox = await client.createSandbox({
             ...(options.alias ? { alias: options.alias } : {}),
             ...(options.kind ? { kind: options.kind } : { kind: "xvfb_vnc" }),
             ...(options.browserEngine ? { browser_engine: options.browserEngine } : {}),
@@ -285,6 +439,28 @@ function createCli(
             ...(options.image ? { image: options.image } : {}),
             ...(metadata ? { metadata } : {}),
           });
+          if (statePayload !== undefined) {
+            const sandboxId = sandbox.id;
+            try {
+              if (sandbox.status === "STARTING") {
+                sandbox = await client.waitForSandboxReady(sandboxId);
+              }
+              const stateImport = await client.importState(sandboxId, statePayload, {
+                mode: stateMode,
+                ...(options.restoreUrl ? { restore_url: options.restoreUrl } : {}),
+              });
+              return { ...sandbox, state_import: stateImport };
+            } catch (error) {
+              if (error instanceof VergeError) {
+                const ErrorCtor = error.constructor as new (message: string) => VergeError;
+                throw new ErrorCtor(
+                  `sandbox '${sandboxId}' was created, but state import failed: ${error.message}`,
+                );
+              }
+              throw error;
+            }
+          }
+          return sandbox;
         }
 
         if (!idOrAlias) {
@@ -457,6 +633,59 @@ function createCli(
           return client.deleteFile(idOrAlias, path);
         }
         throw new VergeConfigError(`unsupported files command: ${action}`);
+      },
+    );
+
+  cli
+    .command(
+      "state <action> <idOrAlias>",
+      "Export or import browser session state (cookies & localStorage)",
+    )
+    .usage(
+      "verge-browser state <export|import> <idOrAlias> [options]",
+    )
+    .option("--output <path>", "Write exported session state to file (0600)")
+    .option("--input <file>", "Read session state JSON from file")
+    .option("--mode <mode>", "State import mode: merge or replace")
+    .option("--restore-url <url>", "URL to navigate to after importing state")
+    .option("--no-local-storage", "Skip localStorage during export or import")
+    .action(
+      async (
+        action: string,
+        idOrAlias: string,
+        options: StateOptions,
+      ) => {
+        const client = clientFactory(toClientOptions(options));
+        const useLocalStorage = options.localStorage !== false;
+        if (action === "export") {
+          const exported = await client.exportState(idOrAlias, {
+            include_local_storage: useLocalStorage,
+          });
+          if (options.output) {
+            const target = await writeSecretJsonFile(options.output, exported);
+            return {
+              output: target,
+              browser_engine: exported.browser_engine ?? null,
+              cookies: exported.cookies.length,
+              origins: (exported.origins ?? []).length,
+              urls: exported.urls ?? [],
+            };
+          }
+          return exported;
+        }
+        if (action === "import") {
+          if (!options.input) {
+            throw new VergeConfigError("missing required option --input");
+          }
+          const mode = parseStateImportMode("--mode", options.mode);
+          const statePayload = await loadStateFile(options.input, "option `--input`");
+          return client.importState(idOrAlias, statePayload, {
+            mode,
+            inject_local_storage: useLocalStorage,
+            ...(options.restoreUrl ? { restore_url: options.restoreUrl } : {}),
+          });
+        }
+        throw new VergeConfigError(`unsupported state command: ${action}`);
       },
     );
 
@@ -686,7 +915,11 @@ export async function runCli({
     }
 
     const result = await action.apply(matched, [...positionalArgs, options]);
-    emitResult(result, Boolean(options.json), io);
+    const forceJson =
+      matched.name === "state" &&
+      positionalArgs[0] === "export" &&
+      !(options as StateOptions).output;
+    emitResult(result, Boolean(options.json) || forceJson, io);
     return EXIT_OK;
   } catch (error) {
     return handleError(error, argv.includes("--json"), io);

@@ -241,3 +241,219 @@ def test_sdk_and_cli_select_fingerprint_chromium_engine() -> None:
         client.close()
     assert captured["browser_engine"] == "fingerprint-chromium"
     assert captured["fingerprint_seed"] == 424242
+
+
+def test_python_sdk_state_methods_and_413() -> None:
+    from verge_browser import VergeConflictError, VergeValidationError
+
+    requests_seen: list[tuple[str, str, dict | None]] = []
+    poll_count = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal poll_count
+        body = json.loads(request.content) if request.content else None
+        requests_seen.append((request.method, str(request.url), body))
+        if request.method == "GET" and request.url.path == "/sandbox/sb_1/state":
+            return httpx.Response(200, json={"code": 0, "message": "ok", "data": {"version": 1, "cookies": [], "origins": []}})
+        if request.method == "POST" and request.url.path == "/sandbox/sb_1/state":
+            return httpx.Response(
+                200,
+                json={"code": 0, "message": "ok", "data": {"mode": "replace", "cookies_imported": 1, "cookies_failed": 0, "origins_imported": 0, "origins_skipped": 0, "local_storage_items_imported": 0, "restored_url": "https://example.com", "warnings": []}},
+            )
+        if request.method == "POST" and request.url.path == "/sandbox/sb_big/state":
+            return httpx.Response(413, json={"code": 413, "message": "payload too large", "data": None})
+        if request.method == "GET" and request.url.path == "/sandbox/sb_boot":
+            poll_count += 1
+            status = "STARTING" if poll_count == 1 else "RUNNING"
+            return httpx.Response(200, json={"code": 0, "message": "ok", "data": {"id": "sb_boot", "status": status}})
+        if request.method == "GET" and request.url.path == "/sandbox/sb_fail":
+            return httpx.Response(200, json={"code": 0, "message": "ok", "data": {"id": "sb_fail", "status": "FAILED"}})
+        return httpx.Response(404, json={"code": 404, "message": "not found", "data": None})
+
+    client = VergeClient(token="test", http_client=httpx.Client(transport=httpx.MockTransport(handler), base_url="http://test"))
+    try:
+        exported = client.export_state("sb_1", include_local_storage=False)
+        assert exported["version"] == 1
+        assert "include_local_storage=false" in requests_seen[-1][1]
+
+        imported = client.import_state("sb_1", exported, mode="replace", restore_url="https://example.com", inject_local_storage=False)
+        assert imported["cookies_imported"] == 1
+        assert requests_seen[-1][2] == {
+            "state": exported,
+            "mode": "replace",
+            "inject_local_storage": False,
+            "restore_url": "https://example.com",
+        }
+
+        with pytest.raises(VergeValidationError):
+            client.import_state("sb_big", {"cookies": []})
+
+        ready = client.wait_for_sandbox_ready("sb_boot", timeout_sec=5, poll_interval_sec=0.01)
+        assert ready["status"] == "RUNNING"
+        assert poll_count == 2
+
+        with pytest.raises(VergeConflictError):
+            client.wait_for_sandbox_ready("sb_fail", timeout_sec=5, poll_interval_sec=0.01)
+    finally:
+        client.close()
+
+
+def test_python_cli_state_export_0600_and_stdout_redaction(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    import os
+    from verge_browser_cli import main
+
+    monkeypatch.setenv("VERGE_BROWSER_TOKEN", "dev-admin-token")
+    secret_val = "CLI_EXPORT_SECRET_888"
+    original_client = httpx.Client
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and request.url.path == "/sandbox/demo/state":
+            return httpx.Response(
+                200,
+                json={
+                    "code": 0,
+                    "message": "ok",
+                    "data": {
+                        "version": 1,
+                        "browser_engine": "chromium",
+                        "urls": ["https://example.com/"],
+                        "cookies": [{"name": "sid", "value": secret_val, "domain": ".example.com"}],
+                        "origins": [],
+                    },
+                },
+            )
+        return httpx.Response(404, json={"code": 404, "message": "not found", "data": None})
+
+    monkeypatch.setattr(
+        "verge_browser.client.httpx.Client",
+        lambda **kw: original_client(transport=httpx.MockTransport(handler), base_url="http://test", headers=kw.get("headers")),
+    )
+
+    out_file = tmp_path / "state.json"
+    # Pre-create with 0644 permissions to verify atomic 0600 replacement
+    out_file.write_text("old-content", encoding="utf-8")
+    os.chmod(out_file, 0o644)
+    assert main(["state", "export", "demo", "--output", str(out_file), "--json"]) == 0
+    stdout = capsys.readouterr().out
+    assert secret_val not in stdout
+    summary = json.loads(stdout)
+    assert summary["cookies"] == 1
+    assert (os.stat(out_file).st_mode & 0o777) == 0o600
+    assert json.loads(out_file.read_text(encoding="utf-8"))["cookies"][0]["value"] == secret_val
+    assert [p.name for p in tmp_path.iterdir()] == ["state.json"]
+
+    # Without --output, emits JSON directly to stdout
+    assert main(["state", "export", "demo"]) == 0
+    raw_out = capsys.readouterr().out
+    assert json.loads(raw_out)["cookies"][0]["value"] == secret_val
+
+
+def test_python_cli_sandbox_create_with_state_file_orchestration(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    from verge_browser_cli import EXIT_CONFIG, main
+
+    monkeypatch.setenv("VERGE_BROWSER_TOKEN", "dev-admin-token")
+    original_client = httpx.Client
+    calls: list[tuple[str, str]] = []
+    poll = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal poll
+        calls.append((request.method, request.url.path))
+        if request.method == "POST" and request.url.path == "/sandbox":
+            return httpx.Response(201, json={"code": 0, "message": "ok", "data": {"id": "sb_new", "status": "STARTING"}})
+        if request.method == "GET" and request.url.path == "/sandbox/sb_new":
+            poll += 1
+            return httpx.Response(200, json={"code": 0, "message": "ok", "data": {"id": "sb_new", "status": "RUNNING"}})
+        if request.method == "POST" and request.url.path == "/sandbox/sb_new/state":
+            body = json.loads(request.content)
+            assert body["mode"] == "replace"
+            assert body["restore_url"] == "https://example.com"
+            return httpx.Response(
+                200,
+                json={"code": 0, "message": "ok", "data": {"mode": "replace", "cookies_imported": 1, "cookies_failed": 0, "origins_imported": 0, "origins_skipped": 0, "local_storage_items_imported": 0, "restored_url": "https://example.com", "warnings": []}},
+            )
+        return httpx.Response(404, json={"code": 404, "message": "not found", "data": None})
+
+    monkeypatch.setattr(
+        "verge_browser.client.httpx.Client",
+        lambda **kw: original_client(transport=httpx.MockTransport(handler), base_url="http://test", headers=kw.get("headers")),
+    )
+
+    # Bad JSON file fails locally with EXIT_CONFIG=2 and sends zero HTTP requests
+    bad_file = tmp_path / "bad.json"
+    bad_file.write_text("{not-json", encoding="utf-8")
+    assert main(["sandbox", "create", "--state-file", str(bad_file), "--json"]) == EXIT_CONFIG
+    assert calls == []
+    capsys.readouterr()
+
+    # Invalid nested cookie/origin fails locally with EXIT_CONFIG=2 and sends zero HTTP requests
+    bad_cookie_file = tmp_path / "bad-cookie.json"
+    bad_cookie_file.write_text(json.dumps({"cookies": [{"value": "x"}]}), encoding="utf-8")
+    assert main(["sandbox", "create", "--state-file", str(bad_cookie_file), "--json"]) == EXIT_CONFIG
+    assert calls == []
+    capsys.readouterr()
+
+    bad_origin_file = tmp_path / "bad-origin.json"
+    bad_origin_file.write_text(json.dumps({"origins": [{"origin": "javascript:alert(1)"}]}), encoding="utf-8")
+    assert main(["sandbox", "create", "--state-file", str(bad_origin_file), "--json"]) == EXIT_CONFIG
+    assert calls == []
+    capsys.readouterr()
+
+    # Valid state file: create -> wait_for_sandbox_ready -> import_state
+    good_file = tmp_path / "good.json"
+    good_file.write_text(json.dumps({"version": 1, "cookies": [{"name": "sid", "value": "v", "domain": ".example.com"}]}), encoding="utf-8")
+    assert (
+        main(
+            [
+                "sandbox",
+                "create",
+                "--browser-engine",
+                "camoufox",
+                "--state-file",
+                str(good_file),
+                "--state-mode",
+                "replace",
+                "--restore-url",
+                "https://example.com",
+                "--json",
+            ]
+        )
+        == 0
+    )
+    assert calls == [("POST", "/sandbox"), ("GET", "/sandbox/sb_new"), ("POST", "/sandbox/sb_new/state")]
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "RUNNING"
+    assert out["state_import"]["cookies_imported"] == 1
+
+
+def test_python_cli_sandbox_create_state_import_error_includes_sandbox_id(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    from verge_browser_cli import EXIT_VALIDATION, main
+
+    monkeypatch.setenv("VERGE_BROWSER_TOKEN", "dev-admin-token")
+    original_client = httpx.Client
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == "/sandbox":
+            return httpx.Response(201, json={"code": 0, "message": "ok", "data": {"id": "sb_created_42", "status": "RUNNING"}})
+        if request.method == "POST" and request.url.path == "/sandbox/sb_created_42/state":
+            return httpx.Response(422, json={"code": 422, "message": "state.cookies: invalid", "data": None})
+        return httpx.Response(404, json={"code": 404, "message": "not found", "data": None})
+
+    monkeypatch.setattr(
+        "verge_browser.client.httpx.Client",
+        lambda **kw: original_client(transport=httpx.MockTransport(handler), base_url="http://test", headers=kw.get("headers")),
+    )
+
+    state_file = tmp_path / "state.json"
+    state_file.write_text(json.dumps({"version": 1, "cookies": [{"name": "sid", "value": "v", "domain": ".example.com"}]}), encoding="utf-8")
+    code = main(["sandbox", "create", "--state-file", str(state_file), "--json"])
+    assert code == EXIT_VALIDATION
+    err = json.loads(capsys.readouterr().err)["error"]
+    assert "sb_created_42" in err
+

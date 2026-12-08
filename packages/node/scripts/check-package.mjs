@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -23,26 +23,89 @@ await writeFile(join(directory, 'package.json'), JSON.stringify({ name: 'verge-p
 await exec('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--package-lock=false', join(directory, artifact.filename)], { cwd: directory });
 
 await writeFile(join(directory, 'consumer.ts'), `
-import { VergeClient, type BrowserEngine, type CreateSandboxPayload } from 'verge-browser';
+import { VergeClient, type BrowserEngine, type CreateSandboxPayload, type SessionState, type ImportStateOptions, type ImportStateResponse } from 'verge-browser';
 import { runCli } from 'verge-browser/cli';
 const engine: BrowserEngine = 'camoufox';
 const fpEngine: BrowserEngine = 'fingerprint-chromium';
 const payload: CreateSandboxPayload = { browser_engine: engine };
 const fpPayload: CreateSandboxPayload = { browser_engine: fpEngine, fingerprint_seed: 424242 };
+const sampleState: SessionState = { version: 1, cookies: [{ name: 'sid', value: 'v', domain: '.example.com' }], origins: [] };
+const importOpts: ImportStateOptions = { mode: 'replace', restore_url: 'https://example.com' };
 const client = new VergeClient({ token: 'package-test' });
 void client.createSandbox(payload);
 void client.createSandbox(fpPayload);
 void client.browserCommand('fox', { action: 'snapshot', interactive: true });
+void (client.exportState('fox') as Promise<SessionState>);
+void (client.importState('fox', sampleState, importOpts) as Promise<ImportStateResponse>);
+void client.waitForSandboxReady('fox');
 void runCli;
 `);
 await exec(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '--noEmit', '--strict', '--skipLibCheck', '--target', 'ES2022', '--module', 'NodeNext', '--moduleResolution', 'NodeNext', 'consumer.ts'], { cwd: directory });
 
 const requests = [];
+let foxBootPolls = 0;
 const server = createServer(async (request, response) => {
   const chunks = [];
   for await (const chunk of request) chunks.push(chunk);
   const body = JSON.parse(Buffer.concat(chunks).toString() || '{}');
   requests.push({ method: request.method, url: request.url, authorization: request.headers.authorization, body });
+  if (request.method === 'POST' && request.url === '/sandbox' && body.alias === 'fox-boot') {
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({
+      code: 0,
+      message: 'ok',
+      data: { id: 'fox-boot', alias: 'fox-boot', browser_engine: 'camoufox', status: 'STARTING' },
+    }));
+    return;
+  }
+  if (request.method === 'GET' && request.url === '/sandbox/fox-boot') {
+    foxBootPolls += 1;
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({
+      code: 0,
+      message: 'ok',
+      data: {
+        id: 'fox-boot',
+        alias: 'fox-boot',
+        browser_engine: 'camoufox',
+        status: foxBootPolls >= 2 ? 'RUNNING' : 'STARTING',
+      },
+    }));
+    return;
+  }
+  if (request.method === 'GET' && request.url.startsWith('/sandbox/fox/state')) {
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({
+      code: 0,
+      message: 'ok',
+      data: {
+        version: 1,
+        browser_engine: 'camoufox',
+        urls: ['https://example.com/'],
+        cookies: [{ name: 'sid', value: 'PACK_CHECK_SECRET_999', domain: '.example.com', path: '/', expires: -1, httpOnly: true, secure: true, sameSite: 'Lax' }],
+        origins: [],
+      },
+    }));
+    return;
+  }
+  if (request.method === 'POST' && (request.url === '/sandbox/fox/state' || request.url === '/sandbox/fox-boot/state')) {
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({
+      code: 0,
+      message: 'ok',
+      data: {
+        mode: body.mode ?? 'merge',
+        cookies_imported: (body.state?.cookies ?? []).length,
+        cookies_failed: 0,
+        origins_imported: 0,
+        origins_skipped: 0,
+        local_storage_items_imported: 0,
+        restored_url: body.restore_url ?? null,
+        warnings: [],
+      },
+    }));
+    return;
+  }
   const failed = body.ref === '@e9999';
   response.writeHead(failed ? 502 : 200, { 'Content-Type': 'application/json' });
   response.end(JSON.stringify({ code: failed ? 502 : 0, message: failed ? 'stale ref (not retried)' : 'ok', data: failed ? null : { id: 'fox', browser_engine: 'camoufox' } }));
@@ -59,6 +122,10 @@ try {
   assert.match(sandboxHelp.stdout, /camoufox/);
   assert.match(sandboxHelp.stdout, /fingerprint-chromium/);
   assert.match(sandboxHelp.stdout, /--fingerprint-seed/);
+  assert.match(sandboxHelp.stdout, /--state-file/);
+  const stateHelp = await exec(binary, ['state', '--help'], { env });
+  assert.match(stateHelp.stdout, /--output/);
+  assert.match(stateHelp.stdout, /--input/);
   const browserHelp = await exec(binary, ['browser', '--help'], { env });
   assert.match(browserHelp.stdout, /snapshot/);
   assert.match(browserHelp.stdout, /--tab/);
@@ -120,6 +187,49 @@ await client.browserCommand('fox', { action: 'snapshot', interactive: true });
     return true;
   });
   assert.equal(requests.length, 1, 'Failed commands must not be retried');
+  requests.length = 0;
+
+  const stateOut = join(directory, 'exported-state.json');
+  await writeFile(stateOut, 'old-world-readable\n', 'utf8');
+  await chmod(stateOut, 0o644);
+  const exportRes = await exec(binary, ['state', 'export', 'fox', '--output', stateOut, '--json'], { env });
+  assert.equal(exportRes.stdout.includes('PACK_CHECK_SECRET_999'), false, 'state export --output stdout must not leak secret values');
+  const fileStat = await stat(stateOut);
+  assert.equal(fileStat.mode & 0o777, 0o600, 'state export --output must atomically replace existing 0644 file with 0600 permissions');
+  requests.shift();
+
+  await exec(binary, ['state', 'import', 'fox', '--input', stateOut, '--mode', 'replace', '--restore-url', 'https://example.com', '--json'], { env });
+  const importReq = requests.shift();
+  assert.equal(importReq.method, 'POST');
+  assert.equal(importReq.url, '/sandbox/fox/state');
+  assert.equal(importReq.body.mode, 'replace');
+  assert.equal(importReq.body.restore_url, 'https://example.com');
+
+  const createWithState = await exec(
+    binary,
+    [
+      'sandbox', 'create',
+      '--alias', 'fox-boot',
+      '--browser-engine', 'camoufox',
+      '--state-file', stateOut,
+      '--state-mode', 'replace',
+      '--restore-url', 'https://example.com',
+      '--json',
+    ],
+    { env },
+  );
+  const createOut = JSON.parse(createWithState.stdout);
+  assert.equal(createOut.id, 'fox-boot');
+  assert.equal(createOut.status, 'RUNNING');
+  assert.equal(createOut.state_import.cookies_imported, 1);
+  assert.equal(requests.shift().url, '/sandbox');
+  assert.equal(requests.shift().url, '/sandbox/fox-boot');
+  assert.equal(requests.shift().url, '/sandbox/fox-boot');
+  const bootImportReq = requests.shift();
+  assert.equal(bootImportReq.method, 'POST');
+  assert.equal(bootImportReq.url, '/sandbox/fox-boot/state');
+  assert.equal(bootImportReq.body.mode, 'replace');
+  assert.equal(bootImportReq.body.restore_url, 'https://example.com');
 } finally {
   await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
 }

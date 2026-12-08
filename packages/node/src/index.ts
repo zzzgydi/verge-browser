@@ -37,6 +37,15 @@ export {
   type UploadFilePayload,
   type UploadFileResponse,
   type DownloadFileResponse,
+  type CookieSameSite,
+  type StateImportMode,
+  type CookieItem,
+  type LocalStorageItem,
+  type OriginState,
+  type SessionState,
+  type ImportStateOptions,
+  type ImportStateResponse,
+  type WaitForSandboxReadyOptions,
 } from './client.js';
 
 export {

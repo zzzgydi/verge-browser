@@ -381,3 +381,219 @@ test('sandbox create rejects invalid --fingerprint-seed values strictly', async 
     assert.match(io.err.join(''), /--fingerprint-seed/);
   }
 });
+
+test('state export writes 0600 file and omits plaintext secrets from stdout', async () => {
+  const { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+
+  const dir = await mkdtemp(join(tmpdir(), 'verge-state-cli-'));
+  const outPath = join(dir, 'session.json');
+  const secret = 'NODE_CLI_SECRET_999';
+  try {
+    // Pre-create target file with 0644 permissions to verify atomic 0600 replacement
+    await writeFile(outPath, 'old-world-readable\n', 'utf8');
+    await chmod(outPath, 0o644);
+    const io = createIo();
+    const exitCode = await runCli({
+      argv: ['state', 'export', 'demo', '--output', outPath, '--json'],
+      io,
+      clientFactory: (options) =>
+        new VergeClient({
+          ...options,
+          token: 'token',
+          fetchImpl: async () =>
+            createJsonResponse(
+              200,
+              envelope({
+                version: 1,
+                browser_engine: 'chromium',
+                urls: ['https://example.com/'],
+                cookies: [{ name: 'sid', value: secret, domain: '.example.com' }],
+                origins: [],
+              }),
+            ),
+        }),
+    });
+    assert.equal(exitCode, 0);
+    const stdout = io.out.join('\n');
+    assert.equal(stdout.includes(secret), false);
+    assert.equal(JSON.parse(stdout).cookies, 1);
+    const st = await stat(outPath);
+    assert.equal(st.mode & 0o777, 0o600);
+    assert.equal(JSON.parse(await readFile(outPath, 'utf8')).cookies[0].value, secret);
+    assert.deepEqual(await readdir(dir), ['session.json']);
+
+    // Without --output, outputs JSON directly to stdout
+    const io2 = createIo();
+    const exitCode2 = await runCli({
+      argv: ['state', 'export', 'demo'],
+      io: io2,
+      clientFactory: (options) =>
+        new VergeClient({
+          ...options,
+          token: 'token',
+          fetchImpl: async () =>
+            createJsonResponse(
+              200,
+              envelope({
+                version: 1,
+                browser_engine: 'chromium',
+                urls: [],
+                cookies: [{ name: 'sid', value: secret, domain: '.example.com' }],
+                origins: [],
+              }),
+            ),
+        }),
+    });
+    assert.equal(exitCode2, 0);
+    assert.equal(JSON.parse(io2.out.join('\n')).cookies[0].value, secret);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('sandbox create --state-file validates locally then polls and imports', async () => {
+  const { mkdtemp, rm, writeFile } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+
+  const dir = await mkdtemp(join(tmpdir(), 'verge-state-create-'));
+  try {
+    const badFile = join(dir, 'bad.json');
+    await writeFile(badFile, '{invalid-json');
+    let httpCalled = false;
+    const badIo = createIo();
+    const badExit = await runCli({
+      argv: ['sandbox', 'create', '--state-file', badFile, '--json'],
+      io: badIo,
+      clientFactory: (options) =>
+        new VergeClient({
+          ...options,
+          token: 'token',
+          fetchImpl: async () => {
+            httpCalled = true;
+            return createJsonResponse(201, envelope({ id: 'sb_x', status: 'RUNNING' }));
+          },
+        }),
+    });
+    assert.equal(badExit, 2);
+    assert.equal(httpCalled, false);
+
+    // Invalid nested cookie & origin fail locally with exit code 2 before any HTTP request
+    for (const badPayload of [
+      { cookies: [{ value: 'only-value' }] },
+      { origins: [{ origin: 'javascript:alert(1)' }] },
+      { origins: [{ origin: 'https://example.com/path' }] },
+    ]) {
+      const invalidFile = join(dir, 'invalid-nested.json');
+      await writeFile(invalidFile, JSON.stringify(badPayload));
+      const nestedIo = createIo();
+      const nestedExit = await runCli({
+        argv: ['sandbox', 'create', '--state-file', invalidFile, '--json'],
+        io: nestedIo,
+        clientFactory: (options) =>
+          new VergeClient({
+            ...options,
+            token: 'token',
+            fetchImpl: async () => {
+              httpCalled = true;
+              return createJsonResponse(201, envelope({ id: 'sb_x', status: 'RUNNING' }));
+            },
+          }),
+      });
+      assert.equal(nestedExit, 2);
+      assert.equal(httpCalled, false);
+    }
+
+    const goodFile = join(dir, 'good.json');
+    await writeFile(
+      goodFile,
+      JSON.stringify({ version: 1, cookies: [{ name: 'sid', value: 'v', domain: '.example.com' }] }),
+    );
+    const seen: string[] = [];
+    const okIo = createIo();
+    const okExit = await runCli({
+      argv: [
+        'sandbox',
+        'create',
+        '--browser-engine',
+        'camoufox',
+        '--state-file',
+        goodFile,
+        '--state-mode',
+        'replace',
+        '--restore-url',
+        'https://example.com',
+        '--json',
+      ],
+      io: okIo,
+      clientFactory: (options) =>
+        new VergeClient({
+          ...options,
+          token: 'token',
+          fetchImpl: async (input, init) => {
+            const method = init?.method ?? 'GET';
+            seen.push(`${method} ${new URL(String(input)).pathname}`);
+            if (method === 'POST' && String(input).endsWith('/sandbox')) {
+              return createJsonResponse(201, envelope({ id: 'sb_fox', status: 'STARTING' }));
+            }
+            if (method === 'GET' && String(input).endsWith('/sandbox/sb_fox')) {
+              return createJsonResponse(200, envelope({ id: 'sb_fox', status: 'RUNNING' }));
+            }
+            if (method === 'POST' && String(input).endsWith('/sandbox/sb_fox/state')) {
+              const body = JSON.parse(String(init?.body));
+              assert.equal(body.mode, 'replace');
+              assert.equal(body.restore_url, 'https://example.com');
+              return createJsonResponse(
+                200,
+                envelope({
+                  mode: 'replace',
+                  cookies_imported: 1,
+                  cookies_failed: 0,
+                  origins_imported: 0,
+                  origins_skipped: 0,
+                  local_storage_items_imported: 0,
+                  restored_url: 'https://example.com',
+                  warnings: [],
+                }),
+              );
+            }
+            return createJsonResponse(404, { code: 404, message: 'not found', data: null });
+          },
+        }),
+    });
+    assert.equal(okExit, 0);
+    assert.deepEqual(seen, ['POST /sandbox', 'GET /sandbox/sb_fox', 'POST /sandbox/sb_fox/state']);
+    const parsed = JSON.parse(okIo.out.join('\n'));
+    assert.equal(parsed.status, 'RUNNING');
+    assert.equal(parsed.state_import.cookies_imported, 1);
+
+    // If import fails after sandbox creation, error includes the created sandbox id
+    const failIo = createIo();
+    const failExit = await runCli({
+      argv: ['sandbox', 'create', '--state-file', goodFile, '--json'],
+      io: failIo,
+      clientFactory: (options) =>
+        new VergeClient({
+          ...options,
+          token: 'token',
+          fetchImpl: async (input, init) => {
+            const method = init?.method ?? 'GET';
+            if (method === 'POST' && String(input).endsWith('/sandbox')) {
+              return createJsonResponse(201, envelope({ id: 'sb_orphan_99', status: 'RUNNING' }));
+            }
+            if (method === 'POST' && String(input).endsWith('/sandbox/sb_orphan_99/state')) {
+              return createJsonResponse(422, { code: 422, message: 'invalid cookie', data: null });
+            }
+            return createJsonResponse(404, { code: 404, message: 'not found', data: null });
+          },
+        }),
+    });
+    assert.equal(failExit, 6);
+    assert.match(JSON.parse(failIo.err.join('\n')).error, /sb_orphan_99/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+

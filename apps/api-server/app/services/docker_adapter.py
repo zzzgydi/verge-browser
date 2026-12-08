@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import glob
 import json
+import os
 import platform
 import subprocess
 from dataclasses import dataclass
@@ -28,6 +29,19 @@ def _container_utf8_locale(locale: str) -> str:
     """Map a BCP-47 browser locale to a UTF-8 locale generated in the runtime image."""
     language = locale.split("-", 1)[0].lower()
     return "zh_CN.UTF-8" if language == "zh" else "en_US.UTF-8"
+
+
+def fingerprint_chromium_host_arch_error() -> str | None:
+    if platform.system() == "Linux" and platform.machine().lower() not in {"x86_64", "amd64"}:
+        return "fingerprint-chromium requires a Linux x86_64 (amd64) host or amd64 container runtime"
+    return None
+
+
+def _format_mount_field(key: str, value: str | Path) -> str:
+    field = f"{key}={value}"
+    if any(ch in field for ch in (",", '"', "\n", "\r")):
+        return '"' + field.replace('"', '""') + '"'
+    return field
 
 
 class DockerAdapter:
@@ -96,6 +110,40 @@ class DockerAdapter:
             return False
         return isinstance(labels, dict) and labels.get("io.verge.browser.engines") == "camoufox" and labels.get("io.verge.browser.launcher-version") == "1"
 
+    def fingerprint_chromium_image_supported(self, image_name: str) -> bool:
+        try:
+            proc = subprocess.run(
+                [
+                    "docker",
+                    "image",
+                    "inspect",
+                    image_name,
+                    "--format",
+                    '{"os":{{json .Os}},"architecture":{{json .Architecture}},"labels":{{json .Config.Labels}}}',
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            return False
+        if proc.returncode != 0:
+            return False
+        try:
+            info = json.loads(proc.stdout)
+        except json.JSONDecodeError:
+            return False
+        if not isinstance(info, dict):
+            return False
+        if info.get("os") != "linux" or info.get("architecture") not in {"amd64", "x86_64"}:
+            return False
+        labels = info.get("labels")
+        if not isinstance(labels, dict) or labels.get("io.verge.browser.launcher-version") != "1":
+            return False
+        engines = labels.get("io.verge.browser.engines")
+        return isinstance(engines, str) and "fingerprint-chromium" in engines.split()
+
     def create_container(
         self,
         *,
@@ -107,6 +155,7 @@ class DockerAdapter:
         default_url: str | None,
         image: str | None,
         browser_engine: BrowserEngine = BrowserEngine.CHROMIUM,
+        fingerprint_seed: int | None = None,
         timezone: str | None = None,
         locale: str | None = None,
         enable_gpu: bool = False,
@@ -115,6 +164,44 @@ class DockerAdapter:
         no_proxy: str | None = None,
     ) -> ContainerCreateResult:
         settings = get_settings()
+        if browser_engine == BrowserEngine.FINGERPRINT_CHROMIUM:
+            arch_error = fingerprint_chromium_host_arch_error()
+            if arch_error is not None:
+                return ContainerCreateResult(
+                    container_id=None,
+                    host="127.0.0.1",
+                    error=arch_error,
+                )
+            binary_dir = settings.fingerprint_chromium_binary_dir
+            rel = Path(settings.fingerprint_chromium_binary)
+            if (
+                binary_dir is None
+                or not binary_dir.is_absolute()
+                or not binary_dir.is_dir()
+                or not settings.fingerprint_chromium_binary
+                or rel.is_absolute()
+                or ".." in rel.parts
+            ):
+                return ContainerCreateResult(
+                    container_id=None,
+                    host="127.0.0.1",
+                    error="VERGE_FINGERPRINT_CHROMIUM_BINARY_DIR is not configured with a valid Linux x86_64 binary directory",
+                )
+            candidate = binary_dir / rel
+            try:
+                candidate.resolve().relative_to(binary_dir.resolve())
+            except (OSError, ValueError):
+                return ContainerCreateResult(
+                    container_id=None,
+                    host="127.0.0.1",
+                    error="VERGE_FINGERPRINT_CHROMIUM_BINARY must stay within VERGE_FINGERPRINT_CHROMIUM_BINARY_DIR",
+                )
+            if not candidate.is_file() or not os.access(candidate, os.X_OK):
+                return ContainerCreateResult(
+                    container_id=None,
+                    host="127.0.0.1",
+                    error=f"fingerprint-chromium binary '{candidate}' is missing or not executable",
+                )
         image_name = image or (settings.camoufox_runtime_image if browser_engine == BrowserEngine.CAMOUFOX else settings.cloak_runtime_image_for_kind(kind) if browser_engine == BrowserEngine.CLOAKBROWSER else settings.runtime_image_for_kind(kind))
         if not self.image_exists(image_name):
             return ContainerCreateResult(
@@ -184,6 +271,17 @@ class DockerAdapter:
                 "-e", f"VERGE_CLOAK_LOCALE={locale or settings.cloak_locale}",
                 "-e", f"VERGE_CLOAK_TIMEZONE={timezone or settings.cloak_timezone}",
             ])
+
+        if browser_engine == BrowserEngine.FINGERPRINT_CHROMIUM:
+            cmd.extend([
+                "--platform", "linux/amd64",
+                "--label", "verge.browser.engine=fingerprint-chromium",
+                "--mount", f"type=bind,{_format_mount_field('src', settings.fingerprint_chromium_binary_dir)},dst=/opt/verge/fingerprint-chromium,readonly",
+                "-e", f"FINGERPRINT_CHROMIUM_BIN=/opt/verge/fingerprint-chromium/{settings.fingerprint_chromium_binary}",
+                "-e", "FINGERPRINT_BRAND=Chrome",
+            ])
+            if fingerprint_seed is not None:
+                cmd.extend(["-e", f"FINGERPRINT_SEED={fingerprint_seed}"])
 
         if timezone:
             cmd.extend(["-e", f"TZ={timezone}"])

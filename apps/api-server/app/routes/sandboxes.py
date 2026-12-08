@@ -23,6 +23,7 @@ def _to_response(request: Request, sandbox, subject: str) -> SandboxResponse:
         alias=sandbox.alias,
         kind=sandbox.kind,
         browser_engine=sandbox.browser_engine,
+        fingerprint_seed=sandbox.fingerprint_seed,
         status=sandbox.status,
         created_at=sandbox.created_at,
         updated_at=sandbox.updated_at,

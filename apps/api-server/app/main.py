@@ -108,6 +108,16 @@ def _check_container_health() -> None:
                     error_message=error,
                     allowed_statuses={SandboxStatus.RUNNING},
                 )
+        elif engine_snapshot == BrowserEngine.FINGERPRINT_CHROMIUM:
+            error = lifecycle_service.probe_fingerprint_chromium_health(sandbox)
+            if error is not None:
+                lifecycle_service._apply_health_degraded_unlocked(
+                    sandbox_id,
+                    expected_container_id=container_id,
+                    expected_epoch=expected_epoch,
+                    error_message=error,
+                    allowed_statuses={SandboxStatus.RUNNING},
+                )
 
 
 async def _check_container_health_async() -> None:
@@ -140,6 +150,16 @@ async def _check_container_health_async() -> None:
                 )
         elif engine_snapshot == BrowserEngine.CAMOUFOX:
             error = await asyncio.to_thread(lifecycle_service.probe_camoufox_health, container_id)
+            if error is not None:
+                await lifecycle_service.apply_health_degraded(
+                    sandbox_id,
+                    expected_container_id=container_id,
+                    expected_epoch=expected_epoch,
+                    error_message=error,
+                    allowed_statuses={SandboxStatus.RUNNING},
+                )
+        elif engine_snapshot == BrowserEngine.FINGERPRINT_CHROMIUM:
+            error = await lifecycle_service.probe_fingerprint_chromium_health_async(sandbox)
             if error is not None:
                 await lifecycle_service.apply_health_degraded(
                     sandbox_id,

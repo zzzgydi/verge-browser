@@ -13,12 +13,14 @@ LOCALE_PATTERN = re.compile(
     r"(?:-(?P<script>[A-Za-z]{4}))?"
     r"(?:-(?P<region>[A-Za-z]{2}|[0-9]{3}))?$"
 )
+MAX_FINGERPRINT_SEED = 2_147_483_647
 
 
 class CreateSandboxRequest(BaseModel):
     alias: str | None = Field(default=None, min_length=1, max_length=63)
     kind: SandboxKind = SandboxKind.XVFB_VNC
     browser_engine: BrowserEngine = BrowserEngine.CHROMIUM
+    fingerprint_seed: int | None = None
     image: str | None = None
     default_url: str | None = None
     width: int = Field(default=1440, ge=320, le=7680)
@@ -59,8 +61,30 @@ class CreateSandboxRequest(BaseModel):
             parts.append(match.group("region").upper())
         return "-".join(parts)
 
+    @field_validator("fingerprint_seed", mode="before")
+    @classmethod
+    def validate_fingerprint_seed(cls, value: Any) -> int | None:
+        if value is None:
+            return None
+        if isinstance(value, bool):
+            raise ValueError("fingerprint_seed must be a positive 32-bit integer")
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped.isdigit():
+                raise ValueError("fingerprint_seed must be a positive 32-bit integer")
+            seed = int(stripped)
+        elif isinstance(value, int):
+            seed = value
+        else:
+            raise ValueError("fingerprint_seed must be a positive 32-bit integer")
+        if not 1 <= seed <= MAX_FINGERPRINT_SEED:
+            raise ValueError(f"fingerprint_seed must be between 1 and {MAX_FINGERPRINT_SEED}")
+        return seed
+
     @model_validator(mode="after")
     def validate_engine(self) -> "CreateSandboxRequest":
+        if self.fingerprint_seed is not None and self.browser_engine != BrowserEngine.FINGERPRINT_CHROMIUM:
+            raise ValueError("fingerprint_seed is only supported for fingerprint-chromium")
         if self.browser_engine == BrowserEngine.CAMOUFOX:
             if self.kind != SandboxKind.XVFB_VNC or self.enable_gpu or self.image:
                 raise ValueError("Camoufox requires xvfb_vnc, GPU disabled and a server-configured image")
@@ -123,6 +147,7 @@ class SandboxResponse(BaseModel):
     alias: str | None = None
     kind: SandboxKind
     browser_engine: BrowserEngine = BrowserEngine.CHROMIUM
+    fingerprint_seed: int | None = None
     status: SandboxStatus
     created_at: datetime
     updated_at: datetime

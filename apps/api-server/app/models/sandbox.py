@@ -31,6 +31,7 @@ class BrowserEngine(StrEnum):
     CHROMIUM = "chromium"
     CLOAKBROWSER = "cloakbrowser"
     CAMOUFOX = "camoufox"
+    FINGERPRINT_CHROMIUM = "fingerprint-chromium"
 
 
 class RuntimeEndpoint(BaseModel):
@@ -52,6 +53,7 @@ class SandboxRecord(BaseModel):
     alias: str | None = None
     kind: SandboxKind = SandboxKind.XVFB_VNC
     browser_engine: BrowserEngine = BrowserEngine.CHROMIUM
+    fingerprint_seed: int | None = None
     status: SandboxStatus
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)

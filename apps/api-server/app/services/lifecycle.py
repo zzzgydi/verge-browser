@@ -15,7 +15,7 @@ from app.models.sandbox import BrowserEngine, SandboxKind, RuntimeEndpoint, Sand
 from app.schemas.sandbox import CreateSandboxRequest, UpdateSandboxRequest
 from app.services.browser import browser_service
 from app.services.docker_adapter import docker_adapter
-from app.services.engines import cloak_unavailable_reason, camoufox_unavailable_reason
+from app.services.engines import camoufox_unavailable_reason, cloak_unavailable_reason, fingerprint_chromium_unavailable_reason
 from app.services.registry import registry
 import httpx
 
@@ -73,6 +73,10 @@ class SandboxLifecycleService:
             reason = camoufox_unavailable_reason()
             if reason:
                 raise HTTPException(status_code=409, detail=reason)
+        if req.browser_engine == BrowserEngine.FINGERPRINT_CHROMIUM:
+            reason = fingerprint_chromium_unavailable_reason(req.kind, image=req.image)
+            if reason:
+                raise HTTPException(status_code=409, detail=reason)
         sandbox_id = f"sb_{secrets.token_hex(6)}"
         alias = self._normalize_alias(req.alias, sandbox_id=None)
         if alias is not None:
@@ -96,6 +100,9 @@ class SandboxLifecycleService:
                 if not await asyncio.to_thread(docker_adapter.image_exists, image_name):
                     metadata["runtime_error"] = f"runtime image '{image_name}' is not built locally"
                 else:
+                    create_kwargs = {}
+                    if req.fingerprint_seed is not None:
+                        create_kwargs["fingerprint_seed"] = req.fingerprint_seed
                     create_result = await asyncio.to_thread(
                         docker_adapter.create_container,
                         sandbox_id=sandbox_id,
@@ -112,6 +119,7 @@ class SandboxLifecycleService:
                         http_proxy=req.http_proxy,
                         https_proxy=req.https_proxy,
                         no_proxy=req.no_proxy,
+                        **create_kwargs,
                     )
                     container_id = create_result.container_id
                     host = create_result.host
@@ -126,6 +134,7 @@ class SandboxLifecycleService:
                 alias=alias,
                 kind=req.kind,
                 browser_engine=req.browser_engine,
+                fingerprint_seed=req.fingerprint_seed,
                 status=status,
                 updated_at=utcnow(),
                 last_active_at=utcnow(),
@@ -285,6 +294,10 @@ class SandboxLifecycleService:
                 if sandbox.container_id:
                     await asyncio.to_thread(self._remove_runtime, sandbox)
                     sandbox.container_id = None
+            if sandbox.browser_engine == BrowserEngine.FINGERPRINT_CHROMIUM:
+                reason = await asyncio.to_thread(fingerprint_chromium_unavailable_reason, sandbox.kind, image=sandbox.image)
+                if reason:
+                    raise HTTPException(status_code=409, detail=reason)
             if not await asyncio.to_thread(docker_adapter.is_available):
                 sandbox.status = SandboxStatus.FAILED
                 sandbox.updated_at = utcnow()
@@ -301,6 +314,9 @@ class SandboxLifecycleService:
                 self._bump_epoch(canonical_id)
                 registry.put(sandbox)
                 return False
+            resume_kwargs = {}
+            if sandbox.fingerprint_seed is not None:
+                resume_kwargs["fingerprint_seed"] = sandbox.fingerprint_seed
             create_result = await asyncio.to_thread(
                 docker_adapter.create_container,
                 sandbox_id=sandbox.id,
@@ -317,6 +333,7 @@ class SandboxLifecycleService:
                 http_proxy=sandbox.http_proxy,
                 https_proxy=sandbox.https_proxy,
                 no_proxy=sandbox.no_proxy,
+                **resume_kwargs,
             )
             container_id = create_result.container_id
             host = create_result.host
@@ -362,6 +379,11 @@ class SandboxLifecycleService:
 
             if sandbox.browser_engine == BrowserEngine.CLOAKBROWSER:
                 reason = await asyncio.to_thread(cloak_unavailable_reason, sandbox.kind, image=sandbox.image)
+                if reason:
+                    raise HTTPException(status_code=409, detail=reason)
+
+            if sandbox.browser_engine == BrowserEngine.FINGERPRINT_CHROMIUM:
+                reason = await asyncio.to_thread(fingerprint_chromium_unavailable_reason, sandbox.kind, image=sandbox.image)
                 if reason:
                     raise HTTPException(status_code=409, detail=reason)
 
@@ -411,6 +433,9 @@ class SandboxLifecycleService:
                     await asyncio.to_thread(self._remove_runtime, sandbox)
                     sandbox.container_id = None
 
+                restart_kwargs = {}
+                if sandbox.fingerprint_seed is not None:
+                    restart_kwargs["fingerprint_seed"] = sandbox.fingerprint_seed
                 create_result = await asyncio.to_thread(
                     docker_adapter.create_container,
                     sandbox_id=sandbox.id,
@@ -427,6 +452,7 @@ class SandboxLifecycleService:
                     http_proxy=sandbox.http_proxy,
                     https_proxy=sandbox.https_proxy,
                     no_proxy=sandbox.no_proxy,
+                    **restart_kwargs,
                 )
                 container_id = create_result.container_id
                 host = create_result.host
@@ -573,6 +599,29 @@ class SandboxLifecycleService:
         except RuntimeError as exc:
             return str(exc)
         return None
+
+    def probe_fingerprint_chromium_health(self, sandbox: SandboxRecord) -> str | None:
+        if not sandbox.container_id:
+            return None
+        url = f"http://{sandbox.runtime.host}:{sandbox.runtime.cdp_port}/json/version"
+        payload: dict = {}
+        try:
+            response = httpx.get(url, timeout=2.0, trust_env=False)
+            response.raise_for_status()
+            payload = response.json()
+        except Exception:
+            payload = browser_service._browser_version_via_exec(sandbox)
+        if isinstance(payload, dict) and payload.get("webSocketDebuggerUrl"):
+            return None
+        return "fingerprint-chromium CDP endpoint is unavailable; restart or pause the sandbox."
+
+    async def probe_fingerprint_chromium_health_async(self, sandbox: SandboxRecord) -> str | None:
+        if not sandbox.container_id:
+            return None
+        payload = await browser_service.browser_version(sandbox)
+        if isinstance(payload, dict) and payload.get("webSocketDebuggerUrl"):
+            return None
+        return "fingerprint-chromium CDP endpoint is unavailable; restart or pause the sandbox."
 
     def probe_cloak_health(self, container_id: str | None, *, starting: bool = False) -> str | None:
         if not container_id:

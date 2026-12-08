@@ -58,6 +58,10 @@ class Settings(BaseSettings):
     cloak_locale: str = "zh-CN"
     cloak_timezone: str = "UTC"
 
+    fingerprint_chromium_enabled: bool = False
+    fingerprint_chromium_binary_dir: Path | None = None
+    fingerprint_chromium_binary: str = "chrome"
+
     model_config = SettingsConfigDict(
         env_prefix="VERGE_",
         env_file=".env",

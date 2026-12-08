@@ -86,7 +86,7 @@ def test_private_cloak_state_is_not_accessible_through_files(sandbox):
         f"/sandbox/{sandbox.id}/files/read", params={"path": "/workspace/../cloak-state/license.key"},
         headers={"Authorization": "Bearer dev-admin-token"},
     )
-    assert response.status_code == 500  # The existing file API rejects escapes with ValueError.
+    assert response.status_code == 403
     assert "path escapes workspace" in response.text
     assert "test-not-a-real-key" not in response.text
 

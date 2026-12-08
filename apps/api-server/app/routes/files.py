@@ -5,6 +5,7 @@ from app.deps import get_current_subject, require_sandbox
 from app.schemas.common import ApiEnvelope, ok
 from app.schemas.files import FileEntry, ReadFileResponse, WriteFileRequest, WriteFileResponse
 from app.services.files import file_service
+from app.utils.paths import to_virtual_workspace_path
 
 router = APIRouter(prefix="/sandbox/{sandbox_id}/files", tags=["files"], dependencies=[Depends(get_current_subject)])
 
@@ -16,19 +17,20 @@ async def list_files(path: str = Query("/workspace"), sandbox=Depends(require_sa
 
 @router.get("/read", response_model=ApiEnvelope[ReadFileResponse])
 async def read_file(path: str = Query(...), sandbox=Depends(require_sandbox)) -> ApiEnvelope[ReadFileResponse]:
-    return ok(ReadFileResponse(path=path, content=file_service.read_text(sandbox, path)))
+    content = file_service.read_text(sandbox, path)
+    return ok(ReadFileResponse(path=file_service.virtual_path(sandbox, path), content=content))
 
 
 @router.post("/write", response_model=ApiEnvelope[WriteFileResponse])
 async def write_file(payload: WriteFileRequest, sandbox=Depends(require_sandbox)) -> ApiEnvelope[WriteFileResponse]:
     target = file_service.write_text(sandbox, payload.path, payload.content, payload.overwrite)
-    return ok(WriteFileResponse(path=str(target)), message="file written")
+    return ok(WriteFileResponse(path=to_virtual_workspace_path(sandbox.workspace_dir, target)), message="file written")
 
 
 @router.post("/upload", response_model=ApiEnvelope[WriteFileResponse])
 async def upload_file(upload: UploadFile = File(...), sandbox=Depends(require_sandbox)) -> ApiEnvelope[WriteFileResponse]:
     target = await file_service.upload(sandbox, upload)
-    return ok(WriteFileResponse(path=str(target)), message="file uploaded")
+    return ok(WriteFileResponse(path=to_virtual_workspace_path(sandbox.workspace_dir, target)), message="file uploaded")
 
 
 @router.get("/download")

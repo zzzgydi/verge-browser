@@ -141,7 +141,41 @@ def test_sdk_create_sandbox_sends_kind() -> None:
     finally:
         client.close()
 
-    assert captured["json"] == {"kind": "xpra", "browser_engine": "chromium", "width": 1280, "height": 1024, "enable_gpu": False, "metadata": {}}
+    assert captured["json"] == {"kind": "xpra", "browser_engine": "chromium", "width": 1440, "height": 900, "enable_gpu": False, "metadata": {}}
+
+
+def test_sdk_and_cli_forward_timezone_and_locale(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    from verge_browser_cli import build_parser
+
+    parsed = build_parser().parse_args(
+        ["sandbox", "create", "--timezone", "America/New_York", "--locale", "en-US"]
+    )
+    assert parsed.width == 1440
+    assert parsed.height == 900
+    assert parsed.timezone == "America/New_York"
+    assert parsed.locale == "en-US"
+
+    monkeypatch.setenv("VERGE_BROWSER_TOKEN", "token")
+    original_client = httpx.Client
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.update(json.loads(request.content.decode()))
+        return httpx.Response(201, json={"code": 0, "message": "ok", "data": {"id": "sb_tz"}})
+
+    monkeypatch.setattr(
+        "verge_browser.client.httpx.Client",
+        lambda **kw: original_client(
+            transport=httpx.MockTransport(handler), base_url="http://test", headers=kw.get("headers")
+        ),
+    )
+
+    assert main(["sandbox", "create", "--timezone", "Asia/Shanghai", "--locale", "zh-CN", "--json"]) == 0
+    assert captured["timezone"] == "Asia/Shanghai"
+    assert captured["locale"] == "zh-CN"
+    assert captured["width"] == 1440
+    assert captured["height"] == 900
+    assert json.loads(capsys.readouterr().out) == {"id": "sb_tz"}
 
 
 def test_sdk_and_cli_select_cloak_engine() -> None:

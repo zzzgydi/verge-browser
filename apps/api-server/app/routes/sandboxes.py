@@ -29,6 +29,8 @@ def _to_response(request: Request, sandbox, subject: str) -> SandboxResponse:
         last_active_at=sandbox.last_active_at,
         width=sandbox.width,
         height=sandbox.height,
+        timezone=sandbox.timezone,
+        locale=sandbox.locale,
         enable_gpu=sandbox.enable_gpu,
         http_proxy=sandbox.http_proxy,
         https_proxy=sandbox.https_proxy,

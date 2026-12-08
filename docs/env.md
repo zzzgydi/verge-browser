@@ -36,8 +36,8 @@ For the supplied Compose service, that file is at the repository root.
 | `VERGE_SANDBOX_RUNTIME_NETWORK`        | `bridge`                                   | No              | Docker network used by runtime containers. Compose overrides this to its project network so the API can reach them.                              |
 | `VERGE_SANDBOX_RUNTIME_MODE`           | `docker`                                   | No              | Runtime launch mode. The current implementation uses Docker.                                                                                   |
 | `VERGE_SANDBOX_DEFAULT_URL`            | `https://github.com/zzzgydi/verge-browser` | No              | Default URL opened by the browser.                                                                                                             |
-| `VERGE_SANDBOX_DEFAULT_WIDTH`          | `1280`                                     | No              | Default browser window width.                                                                                                                  |
-| `VERGE_SANDBOX_DEFAULT_HEIGHT`         | `1024`                                     | No              | Default browser window height.                                                                                                                 |
+| `VERGE_SANDBOX_DEFAULT_WIDTH`          | `1440`                                     | No              | Default browser window width.                                                                                                                  |
+| `VERGE_SANDBOX_DEFAULT_HEIGHT`         | `900`                                      | No              | Default browser window height.                                                                                                                 |
 | `VERGE_SANDBOX_SESSION_PORT`           | `6080`                                     | No              | Generic default session port. Current code paths use the kind-specific values below.                                                           |
 | `VERGE_SANDBOX_SESSION_PORT_XVFB_VNC`  | `6080`                                     | No              | Session port for `xvfb_vnc`.                                                                                                                   |
 | `VERGE_SANDBOX_SESSION_PORT_XPRA`      | `14500`                                    | No              | Session port for `xpra`.                                                                                                                       |
@@ -92,12 +92,15 @@ Use this reference when customizing an image or diagnosing a runtime failure.
 | `BROWSER_WINDOW_WIDTH`  | All        | API server | Browser window width.                                       |
 | `BROWSER_WINDOW_HEIGHT` | All        | API server | Browser window height.                                      |
 | `DEFAULT_URL`           | All        | API server | Initial browser URL.                                        |
+| `TZ`                    | All        | API server | IANA timezone (injected when `timezone` is set on the sandbox). |
+| `BROWSER_LOCALE`        | All        | API server | BCP-47 browser locale passed to Chromium `--lang` (injected when `locale` is set on the sandbox; defaults to `zh-CN`). |
+| `LANG` / `LC_ALL`       | All        | API server | POSIX UTF-8 locale derived from `locale` (injected when `locale` is set on the sandbox). |
 | `HTTP_PROXY`            | All        | API server | HTTP proxy URL (injected when `http_proxy` is set on the sandbox). Both upper and lower-case variants are injected. |
 | `HTTPS_PROXY`           | All        | API server | HTTPS proxy URL (injected when `https_proxy` is set on the sandbox). Both upper and lower-case variants are injected. |
 | `NO_PROXY`              | All        | API server | Comma-separated proxy bypass list. Injected when `no_proxy` is set, or automatically defaults to `localhost,127.0.0.1` when any proxy is active. Both upper and lower-case variants are injected. |
 | `XPRA_DISPLAY`          | `xpra`     | API server | Xpra display.                                               |
 | `XPRA_PORT`             | `xpra`     | API server | Xpra HTML5 service port.                                    |
-| `XVFB_WHD`              | `xvfb_vnc` | API server | Xvfb screen geometry and depth, for example `1280x1024x24`. |
+| `XVFB_WHD`              | `xvfb_vnc` | API server | Xvfb screen geometry and depth, for example `1440x900x24`.  |
 | `WEBSOCKET_PROXY_PORT`  | `xvfb_vnc` | API server | noVNC / websockify exposed port.                            |
 
 ### 3.2 Defaults baked into runtime images
@@ -112,7 +115,7 @@ Use this reference when customizing an image or diagnosing a runtime failure.
 | `VNC_SERVER_PORT`               | `5900`                        | N/A                           | x11vnc listen port.                                         |
 | `WEBSOCKET_PROXY_PORT`          | `6080`                        | N/A                           | noVNC / websockify port.                                    |
 | `NOVNC_WEB_ROOT`                | `/usr/share/novnc`            | N/A                           | noVNC static assets path.                                   |
-| `XVFB_WHD`                      | `1280x1024x24`                | N/A                           | Xvfb screen geometry and depth.                             |
+| `XVFB_WHD`                      | `1440x900x24`                 | N/A                           | Xvfb screen geometry and depth.                             |
 | `XPRA_BIND_HOST`                | N/A                           | `0.0.0.0`                     | Xpra bind address.                                          |
 | `XPRA_PORT`                     | N/A                           | `14500`                       | Xpra HTML5 port.                                            |
 | `XPRA_HTML5`                    | N/A                           | `on`                          | Enables the Xpra HTML5 client.                              |

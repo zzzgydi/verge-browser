@@ -1,9 +1,18 @@
 from datetime import datetime
+import re
 from typing import Any, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.models.sandbox import BrowserEngine, SandboxKind, SandboxStatus
+
+TIMEZONE_PATTERN = re.compile(r"^[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)*$")
+LOCALE_PATTERN = re.compile(
+    r"^(?P<lang>[A-Za-z]{2,3})"
+    r"(?:-(?P<script>[A-Za-z]{4}))?"
+    r"(?:-(?P<region>[A-Za-z]{2}|[0-9]{3}))?$"
+)
 
 
 class CreateSandboxRequest(BaseModel):
@@ -12,13 +21,43 @@ class CreateSandboxRequest(BaseModel):
     browser_engine: BrowserEngine = BrowserEngine.CHROMIUM
     image: str | None = None
     default_url: str | None = None
-    width: int = Field(default=1280, ge=320, le=7680)
-    height: int = Field(default=1024, ge=240, le=4320)
+    width: int = Field(default=1440, ge=320, le=7680)
+    height: int = Field(default=900, ge=240, le=4320)
+    timezone: str | None = None
+    locale: str | None = None
     enable_gpu: bool = False
     http_proxy: str | None = None
     https_proxy: str | None = None
     no_proxy: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("timezone")
+    @classmethod
+    def validate_timezone(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if len(value) > 64 or not TIMEZONE_PATTERN.fullmatch(value) or ".." in value:
+            raise ValueError("Invalid IANA timezone; expected a value like Asia/Shanghai or America/New_York")
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError, KeyError) as exc:
+            raise ValueError(f"Unknown IANA timezone '{value}'") from exc
+        return value
+
+    @field_validator("locale")
+    @classmethod
+    def validate_locale(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        match = LOCALE_PATTERN.fullmatch(value)
+        if not match:
+            raise ValueError("Invalid locale; expected a BCP-47 tag like en-US, zh-CN, or zh-Hans-CN")
+        parts = [match.group("lang").lower()]
+        if match.group("script"):
+            parts.append(match.group("script").title())
+        if match.group("region"):
+            parts.append(match.group("region").upper())
+        return "-".join(parts)
 
     @model_validator(mode="after")
     def validate_engine(self) -> "CreateSandboxRequest":
@@ -90,6 +129,8 @@ class SandboxResponse(BaseModel):
     last_active_at: datetime
     width: int
     height: int
+    timezone: str | None = None
+    locale: str | None = None
     enable_gpu: bool = False
     http_proxy: str | None = None
     https_proxy: str | None = None

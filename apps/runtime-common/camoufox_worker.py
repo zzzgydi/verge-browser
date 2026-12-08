@@ -7,19 +7,42 @@ from pathlib import Path
 import signal
 import socket
 
-from camoufox.addons import DefaultAddons
-from camoufox.sync_api import Camoufox
-from camoufox_cli.browser import BrowserManager, TabView
-from camoufox_cli.commands import execute, _resolve_ref
-from camoufox_cli.identity import load_or_create, to_launch_kwargs
-from camoufox_cli.refs import RefRegistry
-
 SOCKET = "/run/sandbox/camoufox.sock"
+
+_CAMOUFOX_SCRIPT_LOCALE_FALLBACKS: dict[str, str] = {
+    "zh-hans": "zh-CN",
+    "zh-hant": "zh-TW",
+    "sr-latn": "sr-RS",
+    "sr-cyrl": "sr-RS",
+}
+
+
+def normalize_camoufox_locale(locale: str | None) -> str:
+    """Map script-only BCP-47 tags to region-qualified locales accepted by Camoufox 0.4.11."""
+    if not locale or not locale.strip():
+        return "en-US"
+    cleaned = locale.strip()
+    lower = cleaned.lower()
+    if lower in _CAMOUFOX_SCRIPT_LOCALE_FALLBACKS:
+        return _CAMOUFOX_SCRIPT_LOCALE_FALLBACKS[lower]
+    parts = cleaned.split("-")
+    if len(parts) == 2 and len(parts[1]) == 4 and parts[1].isalpha():
+        # Camoufox 0.4.11 raises InvalidLocale for hyphenated tags without a region (lang-Script).
+        return parts[0].lower()
+    return cleaned
 
 
 def main():
+    from camoufox.addons import DefaultAddons
+    from camoufox.sync_api import Camoufox
+    from camoufox_cli.browser import BrowserManager, TabView
+    from camoufox_cli.commands import execute, _resolve_ref
+    from camoufox_cli.identity import load_or_create, to_launch_kwargs
+    from camoufox_cli.refs import RefRegistry
+
     profile = os.environ.get("BROWSER_USER_DATA_DIR", "/workspace/browser-profile")
-    identity = load_or_create(profile, locale="en-US", proxy=None, geoip=False)
+    locale = normalize_camoufox_locale(os.environ.get("BROWSER_LOCALE"))
+    identity = load_or_create(profile, locale=locale, proxy=None, geoip=False)
     options = to_launch_kwargs(identity)
     manager = BrowserManager()
     running = True
@@ -42,7 +65,7 @@ def main():
         no_viewport=True,
         accept_downloads=True,
         downloads_path="/workspace/downloads",
-        window=(int(os.environ.get("BROWSER_WINDOW_WIDTH", "1280")), int(os.environ.get("BROWSER_WINDOW_HEIGHT", "1024"))),
+        window=(int(os.environ.get("BROWSER_WINDOW_WIDTH", "1440")), int(os.environ.get("BROWSER_WINDOW_HEIGHT", "900"))),
     ) as context:
         context.set_default_timeout(10000)
         context.set_default_navigation_timeout(20000)

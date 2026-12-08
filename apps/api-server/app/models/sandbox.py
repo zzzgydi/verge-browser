@@ -56,8 +56,10 @@ class SandboxRecord(BaseModel):
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
     last_active_at: datetime = Field(default_factory=utcnow)
-    width: int = 1280
-    height: int = 1024
+    width: int = 1440
+    height: int = 900
+    timezone: str | None = None
+    locale: str | None = None
     enable_gpu: bool = False
     image: str | None = None
     http_proxy: str | None = None

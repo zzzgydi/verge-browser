@@ -30,7 +30,7 @@ Use time-limited tickets for routine access. A `permanent` ticket has no expiry.
 
 ```bash
 verge-browser sandbox list --json
-verge-browser sandbox create --alias shopping --width 1440 --height 900
+verge-browser sandbox create --alias shopping --width 1440 --height 900 --timezone America/New_York --locale en-US
 verge-browser sandbox create --alias proxied --http-proxy http://proxy.example.com:8080 --no-proxy localhost,127.0.0.1
 verge-browser sandbox create --alias human-loop --kind xpra --json
 verge-browser sandbox get shopping --json

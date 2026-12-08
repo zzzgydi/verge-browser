@@ -24,6 +24,12 @@ class ContainerCreateResult:
     error: str | None = None
 
 
+def _container_utf8_locale(locale: str) -> str:
+    """Map a BCP-47 browser locale to a UTF-8 locale generated in the runtime image."""
+    language = locale.split("-", 1)[0].lower()
+    return "zh_CN.UTF-8" if language == "zh" else "en_US.UTF-8"
+
+
 class DockerAdapter:
     managed_label_key = "verge.managed"
     managed_label_value = "true"
@@ -101,6 +107,8 @@ class DockerAdapter:
         default_url: str | None,
         image: str | None,
         browser_engine: BrowserEngine = BrowserEngine.CHROMIUM,
+        timezone: str | None = None,
+        locale: str | None = None,
         enable_gpu: bool = False,
         http_proxy: str | None = None,
         https_proxy: str | None = None,
@@ -173,8 +181,18 @@ class DockerAdapter:
                 "--mount", f"type=volume,src={settings.cloak_binary_volume},dst=/opt/verge/cloak,readonly",
                 "--mount", f"type=bind,src={state},dst=/root/.cloakbrowser",
                 "--mount", f"type=bind,src={settings.cloak_license_file},dst=/root/.cloakbrowser/license.key,readonly",
-                "-e", f"VERGE_CLOAK_LOCALE={settings.cloak_locale}",
-                "-e", f"VERGE_CLOAK_TIMEZONE={settings.cloak_timezone}",
+                "-e", f"VERGE_CLOAK_LOCALE={locale or settings.cloak_locale}",
+                "-e", f"VERGE_CLOAK_TIMEZONE={timezone or settings.cloak_timezone}",
+            ])
+
+        if timezone:
+            cmd.extend(["-e", f"TZ={timezone}"])
+        if locale:
+            system_locale = _container_utf8_locale(locale)
+            cmd.extend([
+                "-e", f"BROWSER_LOCALE={locale}",
+                "-e", f"LANG={system_locale}",
+                "-e", f"LC_ALL={system_locale}",
             ])
 
         if http_proxy:

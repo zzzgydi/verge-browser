@@ -1,4 +1,6 @@
+import importlib
 import json
+from pathlib import Path
 import subprocess
 
 import pytest
@@ -154,3 +156,25 @@ def test_disabled_engine_has_no_supported_kinds(monkeypatch):
 def test_runtime_image_requires_managed_launcher(monkeypatch, labels, supported):
     monkeypatch.setattr(subprocess, "run", lambda *args, **kw: subprocess.CompletedProcess(args, 0, json.dumps(labels), ""))
     assert DockerAdapter().camoufox_image_supported("image") == supported
+
+
+@pytest.mark.parametrize(
+    ("raw_locale", "expected"),
+    [
+        (None, "en-US"),
+        ("", "en-US"),
+        ("zh-Hans", "zh-CN"),
+        ("zh-Hant", "zh-TW"),
+        ("sr-Latn", "sr-RS"),
+        ("uz-Latn", "uz"),
+        ("zh-Hans-CN", "zh-Hans-CN"),
+        ("zh-CN", "zh-CN"),
+        ("en-US", "en-US"),
+        ("ja-JP", "ja-JP"),
+        ("en", "en"),
+    ],
+)
+def test_camoufox_worker_normalizes_script_only_locales(monkeypatch, raw_locale, expected):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "apps/runtime-common"))
+    worker = importlib.import_module("camoufox_worker")
+    assert worker.normalize_camoufox_locale(raw_locale) == expected

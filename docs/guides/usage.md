@@ -31,8 +31,10 @@ npm install -g verge-browser
 Create a sandbox:
 
 ```bash
-verge-browser sandbox create --alias test --width 1440 --height 900
+verge-browser sandbox create --alias test --width 1440 --height 900 --timezone Asia/Shanghai --locale zh-CN
 ```
+
+Use `--timezone` (IANA timezone, e.g. `Asia/Shanghai`, `America/New_York`) and `--locale` (BCP-47 tag, e.g. `zh-CN`, `en-US`) to match the sandbox timezone and browser language to your target region or proxy exit. Default resolution is `1440x900`.
 
 Take a screenshot:
 

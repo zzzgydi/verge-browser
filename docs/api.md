@@ -68,6 +68,8 @@ Request:
   "default_url": "https://example.com",
   "width": 1440,
   "height": 900,
+  "timezone": "America/New_York",
+  "locale": "en-US",
   "http_proxy": "http://proxy.example.com:8080",
   "https_proxy": "http://proxy.example.com:8080",
   "no_proxy": "localhost,127.0.0.1",

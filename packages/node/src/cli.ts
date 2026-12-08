@@ -41,6 +41,8 @@ interface SandboxOptions extends GlobalOptions {
   browserEngine?: "chromium" | "cloakbrowser" | "camoufox";
   width?: number;
   height?: number;
+  timezone?: string;
+  locale?: string;
   enableGpu?: boolean;
   defaultUrl?: string;
   image?: string;
@@ -91,6 +93,8 @@ const VALUE_OPTIONS = new Map<string, string>([
   ["--output", "--output <path>"],
   ["--mode", "--mode <mode>"],
   ["--ttl-sec", "--ttl-sec <seconds>"],
+  ["--timezone", "--timezone <timezone>"],
+  ["--locale", "--locale <locale>"],
 ]);
 
 const TOP_LEVEL_COMMANDS = new Set(["sandbox", "browser", "files"]);
@@ -201,6 +205,8 @@ function createCli(
       type: ["number"],
     })
     .option("--default-url <url>", "Default browser URL")
+    .option("--timezone <timezone>", "IANA timezone, e.g. Asia/Shanghai or America/New_York")
+    .option("--locale <locale>", "Browser locale, e.g. en-US or zh-CN")
     .option("--enable-gpu", "Enable GPU acceleration (WebGL)")
     .option("--image <image>", "Runtime image override")
     .option("--metadata <json>", "Sandbox metadata as JSON object")
@@ -229,6 +235,8 @@ function createCli(
             ...(options.browserEngine ? { browser_engine: options.browserEngine } : {}),
             ...(width !== undefined ? { width } : {}),
             ...(height !== undefined ? { height } : {}),
+            ...(options.timezone ? { timezone: options.timezone } : {}),
+            ...(options.locale ? { locale: options.locale } : {}),
             ...(options.defaultUrl ? { default_url: options.defaultUrl } : {}),
             ...(options.enableGpu !== undefined ? { enable_gpu: options.enableGpu } : {}),
             ...(options.image ? { image: options.image } : {}),

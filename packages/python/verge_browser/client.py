@@ -45,8 +45,10 @@ class VergeClient:
         alias: str | None = None,
         kind: str = "xvfb_vnc",
         browser_engine: str = "chromium",
-        width: int = 1280,
-        height: int = 1024,
+        width: int = 1440,
+        height: int = 900,
+        timezone: str | None = None,
+        locale: str | None = None,
         enable_gpu: bool = False,
         default_url: str | None = None,
         image: str | None = None,
@@ -65,6 +67,10 @@ class VergeClient:
         }
         if alias is not None:
             payload["alias"] = alias
+        if timezone is not None:
+            payload["timezone"] = timezone
+        if locale is not None:
+            payload["locale"] = locale
         if default_url is not None:
             payload["default_url"] = default_url
         if image is not None:
@@ -115,8 +121,8 @@ class VergeClient:
 
     def get_browser_viewport(self, id_or_alias: str) -> dict[str, Any]:
         browser = self.get_browser_info(id_or_alias)
-        width = browser.get("viewport", {}).get("width", 1280)
-        height = browser.get("viewport", {}).get("height", 1024)
+        width = browser.get("viewport", {}).get("width", 1440)
+        height = browser.get("viewport", {}).get("height", 900)
         return {
             "window_viewport": browser.get("window_viewport") or {"x": 0, "y": 0, "width": width, "height": height},
             "page_viewport": browser.get("page_viewport") or {"x": 0, "y": 0, "width": width, "height": height},

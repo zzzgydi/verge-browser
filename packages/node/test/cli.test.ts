@@ -136,6 +136,21 @@ test('sandbox create forwards browser engine selection', async () => {
   assert.equal(JSON.parse(body).browser_engine, 'cloakbrowser');
 });
 
+test('sandbox create forwards timezone and locale options', async () => {
+  let body = '';
+  const exitCode = await runCli({
+    argv: ['sandbox', 'create', '--timezone', 'America/New_York', '--locale', 'en-US', '--json'],
+    io: createIo(),
+    clientFactory: (options) => new VergeClient({ ...options, token: 'test', fetchImpl: async (_url, init) => {
+      body = String(init?.body);
+      return createJsonResponse(201, envelope(sandboxResponse({ timezone: 'America/New_York', locale: 'en-US' })));
+    } }),
+  });
+  assert.equal(exitCode, 0);
+  assert.equal(JSON.parse(body).timezone, 'America/New_York');
+  assert.equal(JSON.parse(body).locale, 'en-US');
+});
+
 test('sandbox list emits LLM-friendly text without --json', async () => {
   const io = createIo();
   const exitCode = await runCli({

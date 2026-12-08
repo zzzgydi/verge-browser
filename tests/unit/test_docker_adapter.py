@@ -335,3 +335,117 @@ def test_create_container_no_proxy_env_when_proxy_omitted(monkeypatch) -> None:
     docker_run = calls[1]
     for var in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"):
         assert not any(v.startswith(f"{var}=") for v in docker_run), f"unexpected {var} in command"
+
+
+def test_create_container_forwards_timezone_and_locale(monkeypatch) -> None:
+    adapter = DockerAdapter()
+    calls: list[list[str]] = []
+    monkeypatch.setattr("app.services.docker_adapter.subprocess.run", _make_fake_run(calls))
+
+    adapter.create_container(
+        sandbox_id="sb_tz",
+        kind=SandboxKind.XVFB_VNC,
+        workspace_dir=Path("/tmp/ws"),
+        width=1440,
+        height=900,
+        default_url=None,
+        image="verge-browser-runtime-xvfb:latest",
+        timezone="America/New_York",
+        locale="en-US",
+    )
+
+    docker_run = calls[1]
+    assert "TZ=America/New_York" in docker_run
+    assert "BROWSER_LOCALE=en-US" in docker_run
+    assert "LANG=en_US.UTF-8" in docker_run
+    assert "LC_ALL=en_US.UTF-8" in docker_run
+    assert "XVFB_WHD=1440x900x24" in docker_run
+
+
+@pytest.mark.parametrize(
+    ("browser_locale", "expected_system_locale"),
+    [
+        ("ja-JP", "en_US.UTF-8"),
+        ("en", "en_US.UTF-8"),
+        ("fr-FR", "en_US.UTF-8"),
+        ("zh-CN", "zh_CN.UTF-8"),
+        ("zh-TW", "zh_CN.UTF-8"),
+        ("zh-Hans-CN", "zh_CN.UTF-8"),
+    ],
+)
+def test_create_container_separates_browser_locale_from_container_utf8_locale(
+    monkeypatch,
+    browser_locale: str,
+    expected_system_locale: str,
+) -> None:
+    adapter = DockerAdapter()
+    calls: list[list[str]] = []
+    monkeypatch.setattr("app.services.docker_adapter.subprocess.run", _make_fake_run(calls))
+
+    adapter.create_container(
+        sandbox_id="sb_loc",
+        kind=SandboxKind.XVFB_VNC,
+        workspace_dir=Path("/tmp/ws"),
+        width=1440,
+        height=900,
+        default_url=None,
+        image="verge-browser-runtime-xvfb:latest",
+        locale=browser_locale,
+    )
+
+    docker_run = calls[1]
+    assert f"BROWSER_LOCALE={browser_locale}" in docker_run
+    assert f"LANG={expected_system_locale}" in docker_run
+    assert f"LC_ALL={expected_system_locale}" in docker_run
+
+
+def test_create_container_omits_timezone_and_locale_when_unset(monkeypatch) -> None:
+    adapter = DockerAdapter()
+    calls: list[list[str]] = []
+    monkeypatch.setattr("app.services.docker_adapter.subprocess.run", _make_fake_run(calls))
+
+    adapter.create_container(
+        sandbox_id="sb_default_tz",
+        kind=SandboxKind.XVFB_VNC,
+        workspace_dir=Path("/tmp/ws"),
+        width=1440,
+        height=900,
+        default_url=None,
+        image="verge-browser-runtime-xvfb:latest",
+    )
+
+    docker_run = calls[1]
+    for var in ("TZ", "BROWSER_LOCALE", "LANG", "LC_ALL"):
+        assert not any(v.startswith(f"{var}=") for v in docker_run), f"unexpected {var} in command"
+
+
+def test_create_container_forwards_timezone_and_locale_to_cloakbrowser(monkeypatch, tmp_path: Path) -> None:
+    from app.models.sandbox import BrowserEngine
+
+    settings = get_settings()
+    license_file = tmp_path / "license.key"
+    license_file.write_text("dummy")
+    monkeypatch.setattr(settings, "cloak_license_file", license_file)
+    adapter = DockerAdapter()
+    calls: list[list[str]] = []
+    monkeypatch.setattr("app.services.docker_adapter.subprocess.run", _make_fake_run(calls))
+
+    ws = tmp_path / "sb_cloak" / "workspace"
+    ws.mkdir(parents=True)
+    adapter.create_container(
+        sandbox_id="sb_cloak",
+        kind=SandboxKind.XVFB_VNC,
+        workspace_dir=ws,
+        width=1440,
+        height=900,
+        default_url=None,
+        image="verge-browser-runtime-xvfb:latest",
+        browser_engine=BrowserEngine.CLOAKBROWSER,
+        timezone="Asia/Shanghai",
+        locale="zh-CN",
+    )
+
+    docker_run = calls[1]
+    assert "TZ=Asia/Shanghai" in docker_run
+    assert "VERGE_CLOAK_TIMEZONE=Asia/Shanghai" in docker_run
+    assert "VERGE_CLOAK_LOCALE=zh-CN" in docker_run

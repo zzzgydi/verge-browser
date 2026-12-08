@@ -36,8 +36,10 @@ def build_parser() -> argparse.ArgumentParser:
     create.add_argument("--alias", default=None)
     create.add_argument("--kind", default="xvfb_vnc", choices=["xvfb_vnc", "xpra"])
     create.add_argument("--browser-engine", default="chromium", choices=["chromium", "cloakbrowser", "camoufox"])
-    create.add_argument("--width", type=int, default=1280)
-    create.add_argument("--height", type=int, default=1024)
+    create.add_argument("--width", type=int, default=1440)
+    create.add_argument("--height", type=int, default=900)
+    create.add_argument("--timezone", default=None)
+    create.add_argument("--locale", default=None)
     create.add_argument("--enable-gpu", action="store_true", default=False)
     create.add_argument("--default-url", default=None)
     create.add_argument("--image", default=None)
@@ -223,6 +225,8 @@ def _dispatch(client: VergeClient, args: argparse.Namespace) -> Any:
             browser_engine=args.browser_engine,
             width=args.width,
             height=args.height,
+            timezone=args.timezone,
+            locale=args.locale,
             enable_gpu=args.enable_gpu,
             default_url=args.default_url,
             image=args.image,

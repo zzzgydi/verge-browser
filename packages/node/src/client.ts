@@ -57,6 +57,8 @@ export interface SandboxResponse {
   last_active_at: string;
   width: number;
   height: number;
+  timezone?: string | null;
+  locale?: string | null;
   enable_gpu: boolean;
   http_proxy?: string | null;
   https_proxy?: string | null;
@@ -88,6 +90,8 @@ export interface CreateSandboxPayload {
   browser_engine?: BrowserEngine;
   width?: number;
   height?: number;
+  timezone?: string;
+  locale?: string;
   enable_gpu?: boolean;
   default_url?: string;
   image?: string;

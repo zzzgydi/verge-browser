@@ -31,8 +31,10 @@ npm install -g verge-browser
 创建沙箱：
 
 ```bash
-verge-browser sandbox create --alias test --width 1440 --height 900
+verge-browser sandbox create --alias test --width 1440 --height 900 --timezone Asia/Shanghai --locale zh-CN
 ```
+
+可通过 `--timezone`（IANA 时区，如 `Asia/Shanghai`、`America/New_York`）与 `--locale`（BCP-47 语言标签，如 `zh-CN`、`en-US`）使沙箱时区与浏览器语言保持一致；默认窗口分辨率为 `1440x900`。
 
 截图：
 

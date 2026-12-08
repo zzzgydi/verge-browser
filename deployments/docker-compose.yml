@@ -8,10 +8,13 @@ services:
     environment:
       VERGE_SANDBOX_BASE_DIR: ${PROJECT_ROOT:?set PROJECT_ROOT to the repo absolute path}/.local/sandboxes
       VERGE_SANDBOX_RUNTIME_NETWORK: ${COMPOSE_PROJECT_NAME}_default
+      # Trusted reverse proxy IPs/CIDRs for X-Forwarded-Proto / X-Forwarded-For.
+      # Keep loopback-only by default; set to your reverse proxy IP/CIDR when terminating TLS upstream.
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
     command: >
       uvicorn app.main:app --host 0.0.0.0 --port 8000
     ports:
-      - "8000:8000"
+      - "${VERGE_API_BIND_HOST:-127.0.0.1}:${VERGE_API_PORT:-8000}:8000"
     volumes:
       - ${PROJECT_ROOT:?set PROJECT_ROOT to the repo absolute path}:${PROJECT_ROOT:?set PROJECT_ROOT to the repo absolute path}
       - /var/run/docker.sock:/var/run/docker.sock

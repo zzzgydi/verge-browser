@@ -1,7 +1,13 @@
+import hmac
+
 from fastapi import Header, HTTPException, Request, WebSocket, status
 
 from app.config import get_settings
 from app.services.registry import registry
+
+
+def _token_matches(provided: str, expected: str) -> bool:
+    return hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
 
 
 def get_current_subject(authorization: str | None = Header(default=None)) -> str:
@@ -10,7 +16,7 @@ def get_current_subject(authorization: str | None = Header(default=None)) -> str
     scheme, _, token = authorization.partition(" ")
     if scheme.lower() != "bearer" or not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid authorization header")
-    if token != get_settings().admin_auth_token:
+    if not _token_matches(token, get_settings().admin_auth_token):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid token")
     return "admin"
 
@@ -31,7 +37,7 @@ async def get_ws_subject(websocket: WebSocket) -> str:
     if scheme.lower() != "bearer" or not token:
         await websocket.close(code=4401, reason="invalid authorization header")
         raise RuntimeError("invalid websocket auth")
-    if token != get_settings().admin_auth_token:
+    if not _token_matches(token, get_settings().admin_auth_token):
         await websocket.close(code=4401, reason="invalid token")
         raise RuntimeError("invalid websocket auth")
     return "admin"

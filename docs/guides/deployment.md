@@ -21,7 +21,7 @@ Run all commands below from the repository root.
 
 Use these commands for trusted local development only.
 Do not expose this development example on a public VPS.
-It publishes port 8000 on all host interfaces and uses development secrets.
+It binds port 8000 to `127.0.0.1` by default (`VERGE_API_BIND_HOST` / `VERGE_API_PORT` can override the host binding) and uses development secrets.
 Run from the repository root.
 
 ```bash
@@ -29,6 +29,8 @@ export PROJECT_ROOT="$PWD"
 docker compose -f deployments/docker-compose.yml build api runtime-xvfb runtime-xpra
 docker compose -f deployments/docker-compose.yml up api
 ```
+
+When running behind a TLS-terminating reverse proxy (for example Nginx or Caddy), set `FORWARDED_ALLOW_IPS` to the trusted proxy IP or CIDR (never `*` on an untrusted network) so generated session/CDP URLs use `https://` / `wss://` and `sandbox_session` cookies set `Secure`.
 
 Open the [admin console](http://127.0.0.1:8000/admin).
 

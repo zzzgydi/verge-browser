@@ -178,7 +178,8 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(_, exc: Exception) -> JSONResponse:
-        return _error_response(500, f"unexpected server error: {exc}")
+        logger.exception("unhandled server error", exc_info=exc)
+        return _error_response(500, "internal server error")
 
     _configure_admin_routes(app, settings.admin_static_dir)
     app.include_router(health_router)

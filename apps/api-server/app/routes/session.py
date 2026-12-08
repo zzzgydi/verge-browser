@@ -119,7 +119,6 @@ async def session_entry(
     ticket: str = Query(...),
     sandbox=Depends(require_sandbox),
 ) -> Response:
-    del request
     canonical_id = _canonical_sandbox_id(sandbox, sandbox_id)
     ticket_payload = verify_ticket(ticket, sandbox_id=canonical_id, ticket_type="session", scope="connect", consume=True)
     session_ttl_sec = None if ticket_payload.get("mode") == "permanent" else ticket_payload.get("exp")
@@ -136,6 +135,7 @@ async def session_entry(
         "sandbox_session",
         session_id,
         httponly=True,
+        secure=request.url.scheme == "https",
         max_age=session_ttl_sec,
         samesite="lax",
         path=f"/sandbox/{canonical_id}",

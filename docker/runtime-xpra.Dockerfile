@@ -81,7 +81,7 @@ RUN fc-cache -f
 
 EXPOSE 9223 14500
 
-LABEL io.verge.browser.engines="chromium" \
+LABEL io.verge.browser.engines="chromium fingerprint-chromium" \
       io.verge.browser.experimental-engines="cloakbrowser-linux-amd64" \
       io.verge.browser.launcher-version="1"
 

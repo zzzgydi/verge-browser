@@ -79,6 +79,42 @@ if [ -n "${NO_PROXY:-}" ]; then
   PROXY_FLAGS+=("--proxy-bypass-list=${NO_PROXY}")
 fi
 
+if [ "${BROWSER_ENGINE:-chromium}" = "fingerprint-chromium" ]; then
+  FP_BIN="${FINGERPRINT_CHROMIUM_BIN:-/opt/verge/fingerprint-chromium/chrome}"
+  if [ ! -f "${FP_BIN}" ] || [ ! -x "${FP_BIN}" ]; then
+    echo "BINARY_MISSING: fingerprint-chromium binary not found or not executable at ${FP_BIN}; mount a Linux x86_64 build at /opt/verge/fingerprint-chromium." >&2
+    exit 1
+  fi
+  FP_HELPER="${FINGERPRINT_CHROMIUM_HELPER:-/opt/sandbox/cloak/fingerprint_chromium_runtime.py}"
+  FP_SEED="$("${PYTHON_BIN:-python3}" "${FP_HELPER}" resolve-seed)"
+  FP_BRAND="${FINGERPRINT_BRAND:-Chrome}"
+  exec "${FP_BIN}" \
+    --fingerprint="${FP_SEED}" \
+    --fingerprint-brand="${FP_BRAND}" \
+    --lang="${BROWSER_LOCALE}" \
+    --display="${DISPLAY_NUM}" \
+    --no-sandbox \
+    --no-first-run \
+    --no-default-browser-check \
+    --disable-background-networking \
+    --disable-dev-shm-usage \
+    --disable-blink-features=AutomationControlled \
+    --force-webrtc-ip-handling-policy=disable_non_proxied_udp \
+    "${GPU_FLAGS[@]}" \
+    --disable-features=TranslateUI \
+    "${PROXY_FLAGS[@]+"${PROXY_FLAGS[@]}"}" \
+    --window-position=0,0 \
+    --window-size="${BROWSER_WINDOW_WIDTH},${BROWSER_WINDOW_HEIGHT}" \
+    --start-maximized \
+    --user-data-dir="${BROWSER_USER_DATA_DIR}" \
+    --remote-debugging-address=127.0.0.1 \
+    --remote-debugging-port=9222 \
+    --disk-cache-dir=/tmp/chrome-cache \
+    --force-color-profile=srgb \
+    -- \
+    "${DEFAULT_URL}"
+fi
+
 exec chromium \
   --lang="${BROWSER_LOCALE}" \
   --display="${DISPLAY_NUM}" \

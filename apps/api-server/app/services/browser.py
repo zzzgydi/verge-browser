@@ -99,7 +99,7 @@ class BrowserService:
                 logger.warning("browser version probe via HTTP failed for sandbox %s; falling back to exec", sandbox.id, exc_info=True)
             else:
                 logger.info("browser version probe via HTTP not ready for sandbox %s; falling back to exec", sandbox.id)
-            payload = self._browser_version_via_exec(sandbox)
+            payload = await asyncio.to_thread(self._browser_version_via_exec, sandbox)
             used_exec_fallback = True
         if payload.get("webSocketDebuggerUrl") and (normalize_ws_url or used_exec_fallback):
             payload["webSocketDebuggerUrl"] = self._normalize_cdp_ws_url(sandbox, payload["webSocketDebuggerUrl"])
@@ -142,7 +142,7 @@ class BrowserService:
     ) -> ScreenshotEnvelope:
         if sandbox.browser_engine == BrowserEngine.CAMOUFOX and image_format != "png":
             raise HTTPException(status_code=422, detail="Camoufox screenshots currently support PNG")
-        viewport = self.get_viewport(sandbox)
+        viewport = await asyncio.to_thread(self.get_viewport, sandbox)
         if screenshot_type == ScreenshotType.window:
             image_bytes = await asyncio.to_thread(self._window_screenshot, sandbox)
         else:
@@ -169,7 +169,7 @@ class BrowserService:
     async def execute_actions(self, sandbox: SandboxRecord, request: BrowserActionsRequest) -> BrowserActionsResponse:
         errors: list[str] = []
         executed = 0
-        viewport = self.get_viewport(sandbox)
+        viewport = await asyncio.to_thread(self.get_viewport, sandbox)
         for action in request.actions:
             try:
                 await self._run_action(sandbox, action, viewport)

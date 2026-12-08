@@ -1,3 +1,4 @@
+import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -39,10 +40,12 @@ def _to_response(request: Request, sandbox, subject: str) -> SandboxResponse:
 
 
 async def _enrich_response(request: Request, sandbox, subject: str) -> SandboxResponse:
+    sandbox = registry.get(sandbox.id) or sandbox
     if sandbox.browser_engine == BrowserEngine.CLOAKBROWSER and sandbox.container_id and sandbox.status == SandboxStatus.RUNNING:
-        lifecycle_service.check_cloak_health(sandbox)
+        await lifecycle_service.check_cloak_health_async(sandbox)
     if sandbox.browser_engine == BrowserEngine.CAMOUFOX and sandbox.container_id and sandbox.status == SandboxStatus.RUNNING:
-        lifecycle_service.check_camoufox_health(sandbox)
+        await lifecycle_service.check_camoufox_health_async(sandbox)
+    sandbox = registry.get(sandbox.id) or sandbox
     response = _to_response(request, sandbox, subject)
     should_probe_browser = sandbox.container_id is not None and sandbox.status in {
         SandboxStatus.STARTING,
@@ -60,7 +63,7 @@ async def _enrich_response(request: Request, sandbox, subject: str) -> SandboxRe
     response.browser.protocol_version = version.get("Protocol-Version")
     response.browser.web_socket_debugger_url_present = bool(version.get("webSocketDebuggerUrl"))
     try:
-        viewport = browser_service.get_viewport(sandbox)
+        viewport = await asyncio.to_thread(browser_service.get_viewport, sandbox)
     except Exception:
         logger.info("viewport probe not ready for sandbox %s", sandbox.id)
         return response
@@ -72,9 +75,17 @@ async def _enrich_response(request: Request, sandbox, subject: str) -> SandboxRe
 
 @router.get("", response_model=ApiEnvelope[list[SandboxResponse]])
 async def list_sandboxes(request: Request, subject: str = Depends(get_current_subject)) -> ApiEnvelope[list[SandboxResponse]]:
-    responses: list[SandboxResponse] = []
-    for sandbox in registry.all():
-        responses.append(await _enrich_response(request, sandbox, subject))
+    semaphore = asyncio.Semaphore(4)
+
+    async def enrich_one(sandbox) -> SandboxResponse:
+        async with semaphore:
+            try:
+                return await _enrich_response(request, sandbox, subject)
+            except Exception:
+                logger.warning("sandbox enrichment failed for %s", sandbox.id, exc_info=True)
+                return _to_response(request, sandbox, subject)
+
+    responses = list(await asyncio.gather(*(enrich_one(sandbox) for sandbox in registry.all())))
     responses.sort(key=lambda item: item.created_at, reverse=True)
     return ok(responses)
 
@@ -101,7 +112,7 @@ async def update_sandbox(
     payload: UpdateSandboxRequest,
     subject: str = Depends(get_current_subject),
 ) -> ApiEnvelope[SandboxResponse]:
-    sandbox = lifecycle_service.update(sandbox_id, payload)
+    sandbox = await lifecycle_service.update_async(sandbox_id, payload)
     if sandbox is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"sandbox '{sandbox_id}' was not found; confirm the sandbox id or alias before retrying")
     return ok(await _enrich_response(request, sandbox, subject), message="sandbox updated")
@@ -109,7 +120,7 @@ async def update_sandbox(
 
 @router.delete("/{sandbox_id}", response_model=ApiEnvelope[dict[str, bool]])
 async def delete_sandbox(sandbox_id: str) -> ApiEnvelope[dict[str, bool]]:
-    deleted = lifecycle_service.destroy(sandbox_id)
+    deleted = await lifecycle_service.destroy_async(sandbox_id)
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"sandbox '{sandbox_id}' was not found; confirm the sandbox id or alias before deleting")
     return ok({"ok": True}, message="sandbox deleted")
@@ -117,7 +128,7 @@ async def delete_sandbox(sandbox_id: str) -> ApiEnvelope[dict[str, bool]]:
 
 @router.post("/{sandbox_id}/pause", response_model=ApiEnvelope[dict[str, bool]])
 async def pause_sandbox(sandbox_id: str) -> ApiEnvelope[dict[str, bool]]:
-    paused = lifecycle_service.pause(sandbox_id)
+    paused = await lifecycle_service.pause_async(sandbox_id)
     if not paused:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"sandbox '{sandbox_id}' was not found; confirm the sandbox id or alias before pausing")
     return ok({"ok": True}, message="sandbox paused")

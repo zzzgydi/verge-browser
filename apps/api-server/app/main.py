@@ -22,7 +22,7 @@ from app.routes.sandboxes import router as sandbox_router
 from app.services.docker_adapter import docker_adapter
 from app.services.registry import registry
 from app.services.lifecycle import lifecycle_service
-from app.models.sandbox import BrowserEngine, SandboxStatus, utcnow
+from app.models.sandbox import BrowserEngine, SandboxStatus
 
 logger = logging.getLogger(__name__)
 
@@ -72,25 +72,88 @@ async def _ticket_prune_loop() -> None:
 
 def _check_container_health() -> None:
     for sandbox in registry.all():
-        if sandbox.status not in {SandboxStatus.RUNNING, SandboxStatus.STARTING}:
+        if sandbox.status != SandboxStatus.RUNNING:
             continue
-        if not sandbox.container_id:
+        container_id = sandbox.container_id
+        if not container_id:
             continue
-        if not docker_adapter.container_exists(sandbox.container_id):
-            sandbox.status = SandboxStatus.DEGRADED
-            sandbox.updated_at = utcnow()
-            sandbox.metadata["runtime_error"] = "container exited unexpectedly"
-            registry.put(sandbox)
-        elif sandbox.browser_engine == BrowserEngine.CLOAKBROWSER and sandbox.status == SandboxStatus.RUNNING:
-            lifecycle_service.check_cloak_health(sandbox)
-        elif sandbox.browser_engine == BrowserEngine.CAMOUFOX and sandbox.status == SandboxStatus.RUNNING:
-            lifecycle_service.check_camoufox_health(sandbox)
+        sandbox_id = sandbox.id
+        expected_epoch = lifecycle_service.current_epoch(sandbox_id)
+        engine_snapshot = sandbox.browser_engine
+        if not docker_adapter.container_exists(container_id):
+            lifecycle_service._apply_health_degraded_unlocked(
+                sandbox_id,
+                expected_container_id=container_id,
+                expected_epoch=expected_epoch,
+                error_message="container exited unexpectedly",
+                allowed_statuses={SandboxStatus.RUNNING},
+            )
+        elif engine_snapshot == BrowserEngine.CLOAKBROWSER:
+            error = lifecycle_service.probe_cloak_health(container_id)
+            if error is not None:
+                lifecycle_service._apply_health_degraded_unlocked(
+                    sandbox_id,
+                    expected_container_id=container_id,
+                    expected_epoch=expected_epoch,
+                    error_message=error,
+                    allowed_statuses={SandboxStatus.RUNNING},
+                )
+        elif engine_snapshot == BrowserEngine.CAMOUFOX:
+            error = lifecycle_service.probe_camoufox_health(container_id)
+            if error is not None:
+                lifecycle_service._apply_health_degraded_unlocked(
+                    sandbox_id,
+                    expected_container_id=container_id,
+                    expected_epoch=expected_epoch,
+                    error_message=error,
+                    allowed_statuses={SandboxStatus.RUNNING},
+                )
+
+
+async def _check_container_health_async() -> None:
+    for sandbox in registry.all():
+        if sandbox.status != SandboxStatus.RUNNING:
+            continue
+        container_id = sandbox.container_id
+        if not container_id:
+            continue
+        sandbox_id = sandbox.id
+        expected_epoch = lifecycle_service.current_epoch(sandbox_id)
+        engine_snapshot = sandbox.browser_engine
+        if not await asyncio.to_thread(docker_adapter.container_exists, container_id):
+            await lifecycle_service.apply_health_degraded(
+                sandbox_id,
+                expected_container_id=container_id,
+                expected_epoch=expected_epoch,
+                error_message="container exited unexpectedly",
+                allowed_statuses={SandboxStatus.RUNNING},
+            )
+        elif engine_snapshot == BrowserEngine.CLOAKBROWSER:
+            error = await asyncio.to_thread(lifecycle_service.probe_cloak_health, container_id)
+            if error is not None:
+                await lifecycle_service.apply_health_degraded(
+                    sandbox_id,
+                    expected_container_id=container_id,
+                    expected_epoch=expected_epoch,
+                    error_message=error,
+                    allowed_statuses={SandboxStatus.RUNNING},
+                )
+        elif engine_snapshot == BrowserEngine.CAMOUFOX:
+            error = await asyncio.to_thread(lifecycle_service.probe_camoufox_health, container_id)
+            if error is not None:
+                await lifecycle_service.apply_health_degraded(
+                    sandbox_id,
+                    expected_container_id=container_id,
+                    expected_epoch=expected_epoch,
+                    error_message=error,
+                    allowed_statuses={SandboxStatus.RUNNING},
+                )
 
 
 async def _container_health_loop() -> None:
     while True:
         await asyncio.sleep(120)
-        _check_container_health()
+        await _check_container_health_async()
 
 
 @asynccontextmanager
@@ -113,7 +176,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         uploads_subdir=settings.uploads_subdir,
         browser_profile_subdir=settings.browser_profile_subdir,
     )
-    _reconcile_runtime_state()
+    await asyncio.to_thread(_reconcile_runtime_state)
     for sandbox in registry.all():
         if sandbox.browser_engine != BrowserEngine.CHROMIUM and sandbox.status == SandboxStatus.STARTING:
             lifecycle_service._schedule_readiness_probe(sandbox.id, timeout_sec=settings.sandbox_start_timeout_sec)

@@ -208,12 +208,18 @@ class DockerAdapter:
             )
         cmd.append(image_name)
         try:
-            proc = subprocess.run(cmd, check=True, capture_output=True, text=True)
+            proc = subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=60)
         except FileNotFoundError:
             return ContainerCreateResult(
                 container_id=None,
                 host="127.0.0.1",
                 error="docker CLI not found on PATH",
+            )
+        except subprocess.TimeoutExpired:
+            return ContainerCreateResult(
+                container_id=None,
+                host="127.0.0.1",
+                error="docker run timed out",
             )
         except subprocess.CalledProcessError as exc:
             detail = (exc.stderr or exc.stdout or "").strip()
@@ -235,8 +241,9 @@ class DockerAdapter:
                 check=True,
                 capture_output=True,
                 text=True,
+                timeout=10,
             )
-        except (FileNotFoundError, subprocess.CalledProcessError):
+        except (FileNotFoundError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
             return None
         data = json.loads(proc.stdout)
         networks = data[0].get("NetworkSettings", {}).get("Networks", {})
@@ -291,8 +298,9 @@ class DockerAdapter:
                 check=True,
                 capture_output=True,
                 text=True,
+                timeout=10,
             )
-        except (FileNotFoundError, subprocess.CalledProcessError):
+        except (FileNotFoundError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
             return []
         return [line for line in proc.stdout.splitlines() if line]
 
@@ -312,8 +320,9 @@ class DockerAdapter:
                 check=True,
                 capture_output=True,
                 text=True,
+                timeout=10,
             )
-        except (FileNotFoundError, subprocess.CalledProcessError):
+        except (FileNotFoundError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
             return []
         refs: list[ManagedContainer] = []
         for line in proc.stdout.splitlines():
@@ -338,8 +347,9 @@ class DockerAdapter:
                 check=False,
                 capture_output=True,
                 text=True,
+                timeout=10,
             )
-        except FileNotFoundError:
+        except (FileNotFoundError, subprocess.TimeoutExpired):
             return False
         return proc.returncode == 0 and proc.stdout.strip() == "true"
 
@@ -361,11 +371,18 @@ class DockerAdapter:
 
     def camoufox_exited(self, container_id: str) -> bool:
         # Only permit recovery without an acknowledgement when no browser/worker remains.
-        proc = self.exec_shell(container_id, "supervisorctl -c /etc/supervisor/conf.d/supervisord.conf status chromium; pgrep -x camoufox-bin; pgrep -f '^/opt/sandbox/camoufox-venv/bin/python /opt/sandbox/camoufox/camoufox_worker.py$'")
+        try:
+            proc = self.exec_shell(container_id, "supervisorctl -c /etc/supervisor/conf.d/supervisord.conf status chromium; pgrep -x camoufox-bin; pgrep -f '^/opt/sandbox/camoufox-venv/bin/python /opt/sandbox/camoufox/camoufox_worker.py$'")
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            return False
         return proc.returncode == 1 and any(state in proc.stdout for state in ("EXITED", "STOPPED", "FATAL")) and len(proc.stdout.strip().splitlines()) == 1
 
     def restart_camoufox(self, container_id: str) -> bool:
-        return self.exec(container_id, ["supervisorctl", "-c", "/etc/supervisor/conf.d/supervisord.conf", "restart", "chromium"]).returncode == 0
+        try:
+            proc = self.exec(container_id, ["supervisorctl", "-c", "/etc/supervisor/conf.d/supervisord.conf", "restart", "chromium"])
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            return False
+        return proc.returncode == 0
 
     def restart_browser(self, container_id: str) -> bool:
         try:
@@ -381,8 +398,9 @@ class DockerAdapter:
                 check=False,
                 capture_output=True,
                 text=True,
+                timeout=30,
             )
-        except FileNotFoundError:
+        except (FileNotFoundError, subprocess.TimeoutExpired):
             return False
         return proc.returncode == 0
 
@@ -393,16 +411,18 @@ class DockerAdapter:
         *,
         text: bool = True,
         check: bool = False,
+        timeout: float | None = 30,
     ) -> subprocess.CompletedProcess:
         return subprocess.run(
             ["docker", "exec", container_id, *argv],
             check=check,
             capture_output=True,
             text=text,
+            timeout=timeout,
         )
 
     def exec_shell(
-        self, container_id: str, script: str, *, text: bool = True, check: bool = False, timeout: float | None = None
+        self, container_id: str, script: str, *, text: bool = True, check: bool = False, timeout: float | None = 30
     ) -> subprocess.CompletedProcess:
         return subprocess.run(
             ["docker", "exec", container_id, "/bin/bash", "-lc", script],

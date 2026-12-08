@@ -18,12 +18,15 @@ from app.services.docker_adapter import docker_adapter
 from app.utils.ws import connect_internal_ws
 
 logger = logging.getLogger(__name__)
+CDP_MAX_MESSAGE_SIZE = 16 * 1024 * 1024
+SUPPORTED_SCREENSHOT_FORMATS = {"png", "jpeg", "webp"}
 
 
 class CdpClient:
-    def __init__(self, ws_url: str, *, timeout_sec: float = 5.0) -> None:
+    def __init__(self, ws_url: str, *, timeout_sec: float = 5.0, max_size: int = CDP_MAX_MESSAGE_SIZE) -> None:
         self.ws_url = ws_url
         self.timeout_sec = timeout_sec
+        self.max_size = max_size
         self._counter = 0
         self._ws = None
 
@@ -33,6 +36,7 @@ class CdpClient:
             ping_interval=20,
             ping_timeout=20,
             max_queue=100,
+            max_size=self.max_size,
         )
         return self
 
@@ -140,11 +144,18 @@ class BrowserService:
         target_id: str | None = None,
         quality: int | None = None,
     ) -> ScreenshotEnvelope:
+        if image_format not in SUPPORTED_SCREENSHOT_FORMATS:
+            raise HTTPException(status_code=422, detail=f"unsupported screenshot format: {image_format}")
         if sandbox.browser_engine == BrowserEngine.CAMOUFOX and image_format != "png":
             raise HTTPException(status_code=422, detail="Camoufox screenshots currently support PNG")
         viewport = await asyncio.to_thread(self.get_viewport, sandbox)
         if screenshot_type == ScreenshotType.window:
-            image_bytes = await asyncio.to_thread(self._window_screenshot, sandbox)
+            image_bytes = await asyncio.to_thread(
+                self._window_screenshot,
+                sandbox,
+                image_format=image_format,
+                quality=quality,
+            )
         else:
             image_bytes = await self._page_screenshot(sandbox, target_id=target_id, image_format=image_format, quality=quality)
         dimensions = viewport["window_viewport"]
@@ -178,7 +189,21 @@ class BrowserService:
                 errors.append(str(exc))
                 if not request.continue_on_error:
                     break
-        return BrowserActionsResponse(ok=not errors, executed=executed, screenshot_after=request.screenshot_after, errors=errors)
+        captured: ScreenshotEnvelope | None = None
+        if request.screenshot_after:
+            try:
+                captured = await self.screenshot(sandbox, ScreenshotType.window, "png")
+            except HTTPException as exc:
+                errors.append(f"screenshot_after failed: {exc.detail}")
+            except Exception as exc:
+                errors.append(f"screenshot_after failed: {exc}")
+        return BrowserActionsResponse(
+            ok=not errors,
+            executed=executed,
+            screenshot_after=request.screenshot_after,
+            errors=errors,
+            screenshot=captured,
+        )
 
     async def _run_action(self, sandbox: SandboxRecord, action: BrowserAction, viewport: dict[str, Any]) -> None:
         if action.type == BrowserActionType.WAIT:
@@ -209,8 +234,8 @@ class BrowserService:
             session = await cdp.call("Target.attachToTarget", {"targetId": target, "flatten": True})
             session_id = session["sessionId"]
             await cdp.call("Page.enable", session_id=session_id)
-            capture_params: dict[str, Any] = {"format": "jpeg" if image_format == "jpeg" else "png"}
-            if image_format == "jpeg" and quality is not None:
+            capture_params: dict[str, Any] = {"format": image_format}
+            if image_format in {"jpeg", "webp"} and quality is not None:
                 capture_params["quality"] = quality
             result = await cdp.call("Page.captureScreenshot", capture_params, session_id=session_id)
             await cdp.call("Target.detachFromTarget", {"sessionId": session_id})
@@ -231,14 +256,24 @@ class BrowserService:
             return targets[0]["targetId"]
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="no page target available")
 
-    def _window_screenshot(self, sandbox: SandboxRecord) -> bytes:
+    def _window_screenshot(
+        self,
+        sandbox: SandboxRecord,
+        *,
+        image_format: str = "png",
+        quality: int | None = None,
+    ) -> bytes:
+        if image_format not in SUPPORTED_SCREENSHOT_FORMATS:
+            raise HTTPException(status_code=422, detail=f"unsupported screenshot format: {image_format}")
         window = self._discover_window(sandbox)
         if not sandbox.container_id:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="sandbox container unavailable")
+        quality_flag = f"-quality {int(quality)} " if quality is not None and image_format in {"jpeg", "webp"} else ""
+        output_spec = f"{image_format}:-"
         crop = f'{window["width"]}x{window["height"]}+{window["x"]}+{window["y"]}'
-        command = f'import -window root -crop "{crop}" png:-'
+        command = f'import -window root -crop "{crop}" {quality_flag}{output_spec}'
         if sandbox.browser_engine == BrowserEngine.CAMOUFOX:
-            command = f'import -window {shlex.quote(window["window_id"])} png:-'
+            command = f'import -window {shlex.quote(window["window_id"])} {quality_flag}{output_spec}'
         if sandbox.kind == SandboxKind.XPRA:
             # Xpra redirects window pixels away from the root desktop and leaves
             # windows unmapped until a client opens them. Map only this window.
@@ -251,7 +286,7 @@ if ! xwininfo -id {window_id} | grep -q 'Map State: IsViewable'; then
   esac
   xpra control "$DISPLAY" map "$xpra_wid" >/dev/null
 fi
-import -window {window_id} png:-'''
+import -window {window_id} {quality_flag}{output_spec}'''
         proc = docker_adapter.exec_shell(
             sandbox.container_id,
             self._with_display(sandbox, command),

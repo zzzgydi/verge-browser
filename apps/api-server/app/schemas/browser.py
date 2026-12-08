@@ -50,19 +50,6 @@ class BrowserAction(BaseModel):
         return self
 
 
-class BrowserActionsRequest(BaseModel):
-    actions: list[BrowserAction] = Field(min_length=1)
-    continue_on_error: bool = False
-    screenshot_after: bool = False
-
-
-class BrowserActionsResponse(BaseModel):
-    ok: bool
-    executed: int
-    screenshot_after: bool
-    errors: list[str]
-
-
 class ScreenshotType(StrEnum):
     window = "window"
     page = "page"
@@ -82,6 +69,20 @@ class ScreenshotEnvelope(BaseModel):
     media_type: str
     metadata: ScreenshotMetadata
     data_base64: str
+
+
+class BrowserActionsRequest(BaseModel):
+    actions: list[BrowserAction] = Field(min_length=1)
+    continue_on_error: bool = False
+    screenshot_after: bool = False
+
+
+class BrowserActionsResponse(BaseModel):
+    ok: bool
+    executed: int
+    screenshot_after: bool
+    errors: list[str]
+    screenshot: ScreenshotEnvelope | None = None
 
 
 class ScreenshotRequest(BaseModel):

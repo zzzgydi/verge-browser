@@ -204,6 +204,7 @@ export interface BrowserActionsResponse {
   executed: number;
   screenshot_after: boolean;
   errors: string[];
+  screenshot?: ScreenshotResponse | null;
 }
 
 export interface RestartBrowserPayload {

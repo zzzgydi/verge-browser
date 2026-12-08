@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     ticket_secret: str = "ticket-secret"
     ticket_ttl_sec: int = 60
     file_upload_limit_bytes: int = 100 * 1024 * 1024
+    state_max_bytes: int = 5 * 1024 * 1024
     sandbox_start_timeout_sec: int = 60
 
     camoufox_enabled: bool = False

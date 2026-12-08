@@ -469,12 +469,12 @@ class DockerAdapter:
             return False
         return proc.returncode == 0 and proc.stdout.strip() == "true"
 
-    def camoufox_control(self, container_id: str, command: dict) -> dict:
+    def camoufox_control(self, container_id: str, command: dict, timeout: int = 35) -> dict:
         try:
             proc = subprocess.run(
                 ["docker", "exec", "-i", container_id, "/opt/sandbox/camoufox-venv/bin/python",
                  "/opt/sandbox/camoufox/camoufox_control.py"],
-                input=json.dumps(command), capture_output=True, text=True, timeout=35,
+                input=json.dumps(command), capture_output=True, text=True, timeout=timeout,
             )
             if not proc.stdout.strip():
                 raise RuntimeError(proc.stderr.strip() or "Camoufox returned no response")

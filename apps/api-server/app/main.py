@@ -4,11 +4,11 @@ import logging
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
-from fastapi import FastAPI
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.responses import FileResponse
+from pydantic import ValidationError
 
 from app.auth.tickets import ticket_store
 from app.config import get_settings
@@ -19,6 +19,7 @@ from app.routes.health import router as health_router
 from app.routes.runtime import router as runtime_router
 from app.routes.session import router as session_router
 from app.routes.sandboxes import router as sandbox_router
+from app.routes.state import router as state_router
 from app.services.docker_adapter import docker_adapter
 from app.services.registry import registry
 from app.services.lifecycle import lifecycle_service
@@ -38,6 +39,15 @@ def _format_validation_error(exc: RequestValidationError) -> str:
         label = loc or "request"
         issues.append(f"{label}: {error.get('msg', 'invalid value')}")
     return "; ".join(issues) or "request validation failed; check the request body and query parameters"
+
+
+def _format_pydantic_validation_error(exc: ValidationError) -> str:
+    issues: list[str] = []
+    for error in exc.errors():
+        loc = ".".join(str(part) for part in error.get("loc", []))
+        label = loc or "value"
+        issues.append(f"{label}: {error.get('msg', 'invalid value')}")
+    return "; ".join(issues) or "validation failed"
 
 
 def _reconcile_runtime_state() -> None:
@@ -260,8 +270,23 @@ def create_app() -> FastAPI:
         return _error_response(422, _format_validation_error(exc))
 
     @app.exception_handler(Exception)
-    async def unhandled_exception_handler(_, exc: Exception) -> JSONResponse:
-        logger.exception("unhandled server error", exc_info=exc)
+    async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+        if isinstance(exc, ValidationError):
+            logger.error(
+                "unhandled validation error on %s %s: %s",
+                request.method,
+                request.url.path,
+                _format_pydantic_validation_error(exc),
+            )
+        elif request.url.path.endswith("/state"):
+            logger.error(
+                "unhandled state error on %s %s: %s",
+                request.method,
+                request.url.path,
+                type(exc).__name__,
+            )
+        else:
+            logger.exception("unhandled server error", exc_info=exc)
         return _error_response(500, "internal server error")
 
     _configure_admin_routes(app, settings.admin_static_dir)
@@ -272,6 +297,7 @@ def create_app() -> FastAPI:
     app.include_router(clipboard_router)
     app.include_router(session_router)
     app.include_router(files_router)
+    app.include_router(state_router)
     return app
 
 

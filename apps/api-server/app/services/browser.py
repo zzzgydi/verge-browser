@@ -49,16 +49,21 @@ class CdpClient:
         if self._ws is None:
             raise RuntimeError("cdp client is not connected")
         self._counter += 1
-        payload: dict[str, Any] = {"id": self._counter, "method": method, "params": params or {}}
+        call_id = self._counter
+        payload: dict[str, Any] = {"id": call_id, "method": method, "params": params or {}}
         if session_id is not None:
             payload["sessionId"] = session_id
         await self._ws.send(json.dumps(payload))
+        deadline = asyncio.get_running_loop().time() + self.timeout_sec
         while True:
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                raise RuntimeError(f"cdp call timed out: {method}")
             try:
-                response = json.loads(await asyncio.wait_for(self._ws.recv(), timeout=self.timeout_sec))
+                response = json.loads(await asyncio.wait_for(self._ws.recv(), timeout=remaining))
             except TimeoutError as exc:
                 raise RuntimeError(f"cdp call timed out: {method}") from exc
-            if response.get("id") != self._counter:
+            if response.get("id") != call_id:
                 continue
             if "error" in response:
                 raise RuntimeError(response["error"].get("message", "cdp error"))

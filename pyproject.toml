@@ -14,7 +14,6 @@ dependencies = [
   "httpx>=0.28,<1.0",
   "websockets>=14,<16",
   "python-multipart>=0.0.20,<1.0",
-  "pyjwt>=2.10,<3.0",
   "orjson>=3.10,<4.0",
 ]
 

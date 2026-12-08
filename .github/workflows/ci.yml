@@ -72,6 +72,52 @@ jobs:
           path: ${{ runner.temp }}/verge-node-package/
           if-no-files-found: error
 
+  admin-web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/admin-web
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.5.0
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: apps/admin-web/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Test admin web
+        run: pnpm test
+
+      - name: Build admin web
+        run: pnpm build
+
+  api-server-image:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build API server image
+        run: docker build -f docker/api-server.Dockerfile -t verge-browser-api:latest .
+
+      - name: Verify API server image artifacts
+        run: |
+          docker run --rm --entrypoint /bin/sh verge-browser-api:latest -ec '
+            test -f /app/apps/api-server/app/static/admin/index.html
+            python -c "import app.main; assert app.main.app is not None"
+          '
+
   test:
     runs-on: ubuntu-latest
     steps:

@@ -174,6 +174,9 @@ describe("sandbox dashboard", () => {
     );
     await screen.findByRole("img", { name: /Browser screenshot/ });
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText(/research-browser \(sb_test\)/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm Delete" }));
     await screen.findByText("No sandboxes yet");
     expect(
       screen.queryByRole("button", { name: /research-browser/ }),
@@ -855,5 +858,202 @@ describe("sandbox dashboard", () => {
         body: JSON.stringify({ mode: "one_time", ttl_sec: 60 }),
       }),
     );
+  });
+
+  it("cancels delete confirmation without issuing DELETE and confirms only once", async () => {
+    const deleteCalls: string[] = [];
+    let current = [sandbox];
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      const path = String(url);
+      if (init?.method === "DELETE") {
+        deleteCalls.push(path);
+        current = [];
+      }
+      return response(
+        path.endsWith("/sandbox")
+          ? current
+          : path.endsWith("/runtime/engines")
+            ? engines
+            : path.endsWith("/browser/screenshot")
+              ? screenshot
+              : sandbox,
+      ) as Response;
+    });
+    renderApp();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /research-browser/ }),
+    );
+    await screen.findByRole("img", { name: /Browser screenshot/ });
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toMatch(/browser profile and workspace data/i);
+    expect(deleteCalls).toHaveLength(0);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(deleteCalls).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog2 = await screen.findByRole("alertdialog");
+    fireEvent.click(
+      within(dialog2).getByRole("button", { name: "Confirm Delete" }),
+    );
+    await screen.findByText("No sandboxes yet");
+    expect(deleteCalls).toHaveLength(1);
+    expect(deleteCalls[0]).toMatch(/\/sandbox\/sb_test$/);
+  });
+
+  it("falls back to a selectable CDP URL box when clipboard write fails", async () => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: vi.fn().mockRejectedValue(new Error("NotAllowedError")) },
+      configurable: true,
+    });
+    vi.mocked(fetch).mockImplementation(
+      async (url) =>
+        response(
+          String(url).endsWith("/cdp/apply")
+            ? { ticket: "t1", cdp_url: "ws://example.test/sandbox/sb_test/cdp/browser?ticket=t1" }
+            : String(url).endsWith("/runtime/engines")
+              ? engines
+              : String(url).endsWith("/browser/screenshot")
+                ? screenshot
+                : String(url).endsWith("/sandbox")
+                  ? [sandbox]
+                  : sandbox,
+        ) as Response,
+    );
+    renderApp();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /research-browser/ }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Connect CDP" }));
+    const input = (await screen.findByLabelText("CDP URL value")) as HTMLInputElement;
+    expect(input.value).toBe("ws://example.test/sandbox/sb_test/cdp/browser?ticket=t1");
+    expect(input.readOnly).toBe(true);
+    expect(toast.error).toHaveBeenCalledWith(
+      expect.stringMatching(/Clipboard unavailable/i),
+    );
+  });
+
+  it("copies a standalone Session URL without opening a tab and supports clipboard fallback", async () => {
+    const openSpy = vi.spyOn(window, "open");
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    vi.mocked(fetch).mockImplementation(
+      async (url) =>
+        response(
+          String(url).endsWith("/session/apply")
+            ? { ticket: "s1", session_url: "http://example.test/sandbox/sb_test/session/?ticket=s1" }
+            : String(url).endsWith("/runtime/engines")
+              ? engines
+              : String(url).endsWith("/browser/screenshot")
+                ? screenshot
+                : String(url).endsWith("/sandbox")
+                  ? [sandbox]
+                  : sandbox,
+        ) as Response,
+    );
+    renderApp();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /research-browser/ }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Copy Session URL" }));
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith(
+        "http://example.test/sandbox/sb_test/session/?ticket=s1",
+      ),
+    );
+    expect(openSpy).not.toHaveBeenCalled();
+
+    // Now simulate clipboard unavailable (e.g. non-HTTPS)
+    Object.defineProperty(navigator, "clipboard", {
+      value: undefined,
+      configurable: true,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Copy Session URL" }));
+    const input = (await screen.findByLabelText("Session URL value")) as HTMLInputElement;
+    expect(input.value).toBe("http://example.test/sandbox/sb_test/session/?ticket=s1");
+  });
+
+  it("restarts the browser via POST /browser/restart, refreshes screenshot, and disables actions when stopped", async () => {
+    let currentSandbox = { ...sandbox };
+    let screenshotCalls = 0;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      const target = String(url);
+      if (target.endsWith("/browser/restart") && init?.method === "POST") {
+        return response({ ok: true, level: "hard" }) as Response;
+      }
+      if (target.endsWith("/pause") && init?.method === "POST") {
+        currentSandbox = { ...sandbox, status: "STOPPED" };
+        return response({ ok: true }) as Response;
+      }
+      if (target.endsWith("/runtime/engines")) {
+        return response(engines) as Response;
+      }
+      if (target.endsWith("/browser/screenshot")) {
+        screenshotCalls += 1;
+        return response(screenshot) as Response;
+      }
+      if (target.endsWith("/sandbox")) {
+        return response([currentSandbox]) as Response;
+      }
+      return response(currentSandbox) as Response;
+    });
+    renderApp();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /research-browser/ }),
+    );
+    const restartBtn = (await screen.findByRole("button", {
+      name: "Restart Browser",
+    })) as HTMLButtonElement;
+    await waitFor(() => expect(screenshotCalls).toBe(1));
+    expect(restartBtn.disabled).toBe(false);
+
+    fireEvent.click(restartBtn);
+    await waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(
+        expect.stringMatching(/\/sandbox\/sb_test\/browser\/restart$/),
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({ level: "hard" }),
+        }),
+      ),
+    );
+    expect(toast.success).toHaveBeenCalledWith("Browser restarted successfully");
+    // Restart while still RUNNING must invalidate the cached screenshot and refetch.
+    await waitFor(() => expect(screenshotCalls).toBe(2));
+
+    // Pause transitions sandbox to STOPPED and disables running-only actions.
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await waitFor(() => {
+      expect(
+        (screen.getByRole("button", { name: "Restart Browser" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+      expect(
+        (screen.getByRole("button", { name: "Pause" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+      expect(
+        (screen.getByRole("button", { name: "Resume" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+      expect(
+        (screen.getByRole("button", { name: "Open Session" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+      expect(
+        (screen.getByRole("button", { name: "Copy Session URL" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+      expect(
+        (screen.getByRole("button", { name: "Connect CDP" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+    });
   });
 });

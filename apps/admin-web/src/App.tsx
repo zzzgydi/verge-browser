@@ -154,6 +154,10 @@ function canOpenSession(status: string) {
   return status === "RUNNING" || status === "DEGRADED";
 }
 
+function canRestartBrowser(status: string) {
+  return status === "RUNNING" || status === "DEGRADED";
+}
+
 function actionHint(status: string) {
   if (status === "STARTING") {
     return "Starting sandboxes can be paused or deleted. Session and CDP become available after readiness completes.";
@@ -426,6 +430,13 @@ export function App() {
   );
   const [cdpPresetKey, setCdpPresetKey] = useState(DEFAULT_CDP_PRESET_KEY);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
+  const [screenshotNonce, setScreenshotNonce] = useState(0);
+  const [deleteTarget, setDeleteTarget] = useState<Sandbox | null>(null);
+  const [fallbackCopy, setFallbackCopy] = useState<{
+    label: string;
+    url: string;
+    sandboxId: string;
+  } | null>(null);
   const [search, setSearch] = useState("");
   const isActionLoading = pendingAction !== null;
 
@@ -474,6 +485,9 @@ export function App() {
   const canResumeSelected = selectedStatus ? canResume(selectedStatus) : false;
   const canOpenSessionSelected = selectedStatus
     ? canOpenSession(selectedStatus)
+    : false;
+  const canRestartBrowserSelected = selectedStatus
+    ? canRestartBrowser(selectedStatus)
     : false;
   const selectedActionHint = selectedStatus ? actionHint(selectedStatus) : null;
   const sessionPreset =
@@ -532,8 +546,35 @@ export function App() {
     }
   }
 
+  async function copyUrlWithFallback(
+    url: string,
+    label: string,
+    sandboxId: string,
+  ) {
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard API unavailable");
+      }
+      await navigator.clipboard.writeText(url);
+      setFallbackCopy(null);
+      toast.success(`${label} copied to clipboard`);
+    } catch {
+      setFallbackCopy({ label, url, sandboxId });
+      toast.error(
+        `Clipboard unavailable. Select and copy the ${label} below.`,
+      );
+    }
+  }
+
   async function runAction(
-    action: "pause" | "resume" | "delete" | "session" | "cdp",
+    action:
+      | "pause"
+      | "resume"
+      | "restart"
+      | "delete"
+      | "session"
+      | "copy-session"
+      | "cdp",
     sandbox: Sandbox,
   ) {
     setPendingAction(action);
@@ -541,9 +582,22 @@ export function App() {
     try {
       if (action === "delete") {
         await api(`/sandbox/${sandbox.id}`, connection, { method: "DELETE" });
+        setDeleteTarget((current) =>
+          current?.id === sandbox.id ? null : current,
+        );
+        setFallbackCopy((current) =>
+          current?.sandboxId === sandbox.id ? null : current,
+        );
         toast.success("Sandbox deleted successfully");
         const remaining = sandboxes.filter((s) => s.id !== sandbox.id);
         setSelectedId(remaining[0]?.id ?? null);
+      } else if (action === "restart") {
+        await api(`/sandbox/${sandbox.id}/browser/restart`, connection, {
+          method: "POST",
+          body: JSON.stringify({ level: "hard" }),
+        });
+        setScreenshotNonce((value) => value + 1);
+        toast.success("Browser restarted successfully");
       } else if (action === "session") {
         sessionWindow = window.open("", "_blank");
         if (!sessionWindow) {
@@ -570,6 +624,21 @@ export function App() {
         );
         sessionWindow.location.replace(ticket.session_url);
         toast.success("Session opened");
+      } else if (action === "copy-session") {
+        const ticket = await api<{ ticket: string; session_url: string }>(
+          `/sandbox/${sandbox.id}/session/apply`,
+          connection,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              mode: sessionPreset.mode,
+              ...(sessionPreset.ttlSec !== undefined
+                ? { ttl_sec: sessionPreset.ttlSec }
+                : {}),
+            }),
+          },
+        );
+        await copyUrlWithFallback(ticket.session_url, "Session URL", sandbox.id);
       } else if (action === "cdp") {
         const ticket = await api<{ ticket: string; cdp_url: string }>(
           `/sandbox/${sandbox.id}/cdp/apply`,
@@ -584,8 +653,7 @@ export function App() {
             }),
           },
         );
-        await navigator.clipboard.writeText(ticket.cdp_url);
-        toast.success("CDP URL copied to clipboard");
+        await copyUrlWithFallback(ticket.cdp_url, "CDP URL", sandbox.id);
       } else {
         await api(`/sandbox/${sandbox.id}/${action}`, connection, {
           method: "POST",
@@ -609,6 +677,8 @@ export function App() {
     setConnection({ ...connection, token: "" });
     setInputToken("");
     setSelectedId(null);
+    setDeleteTarget(null);
+    setFallbackCopy(null);
   }
 
   if (!token) {
@@ -954,8 +1024,17 @@ export function App() {
                       {pendingAction === "resume" ? "Resuming..." : "Resume"}
                     </button>
                     <button
+                      className="ghost"
+                      onClick={() => void runAction("restart", selected)}
+                      disabled={isActionLoading || !canRestartBrowserSelected}
+                    >
+                      {pendingAction === "restart"
+                        ? "Restarting..."
+                        : "Restart Browser"}
+                    </button>
+                    <button
                       className="danger"
-                      onClick={() => void runAction("delete", selected)}
+                      onClick={() => setDeleteTarget(selected)}
                       disabled={isActionLoading}
                     >
                       {pendingAction === "delete" ? "Deleting..." : "Delete"}
@@ -974,7 +1053,7 @@ export function App() {
                   </p>
                 ) : null}
                 <ScreenshotPreview
-                  key={`${selected.id}:${selected.status}`}
+                  key={`${selected.id}:${selected.status}:${screenshotNonce}`}
                   connection={connection}
                   sandbox={selected}
                 />
@@ -1045,6 +1124,15 @@ export function App() {
                         </select>
                       </label>
                       <button
+                        className="ghost"
+                        onClick={() => void runAction("copy-session", selected)}
+                        disabled={isActionLoading || !canOpenSessionSelected}
+                      >
+                        {pendingAction === "copy-session"
+                          ? "Copying..."
+                          : "Copy Session URL"}
+                      </button>
+                      <button
                         onClick={() => void runAction("session", selected)}
                         disabled={isActionLoading || !canOpenSessionSelected}
                       >
@@ -1093,6 +1181,31 @@ export function App() {
                       </div>
                     )}
                   </div>
+                  {fallbackCopy && fallbackCopy.sandboxId === selected.id ? (
+                    <div
+                      className="manual-copy-box"
+                      role="region"
+                      aria-label={`Copy ${fallbackCopy.label}`}
+                    >
+                      <div className="manual-copy-header">
+                        <strong>{fallbackCopy.label}</strong>
+                        <button
+                          type="button"
+                          className="ghost"
+                          onClick={() => setFallbackCopy(null)}
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        readOnly
+                        aria-label={`${fallbackCopy.label} value`}
+                        value={fallbackCopy.url}
+                        onFocus={(event) => event.currentTarget.select()}
+                      />
+                    </div>
+                  ) : null}
                   {selectedActionHint ? (
                     <p className="action-hint">{selectedActionHint}</p>
                   ) : null}
@@ -1133,6 +1246,48 @@ export function App() {
           </article>
         </section>
       </main>
+      {deleteTarget ? (
+        <div className="modal-backdrop">
+          <div
+            className="modal-card"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="delete-sandbox-title"
+          >
+            <h2 id="delete-sandbox-title">
+              Delete {deleteTarget.alias || deleteTarget.id}?
+            </h2>
+            <p>
+              This permanently removes sandbox{" "}
+              <strong className="mono">
+                {deleteTarget.alias
+                  ? `${deleteTarget.alias} (${deleteTarget.id})`
+                  : deleteTarget.id}
+              </strong>{" "}
+              and clears its browser profile and workspace data. This cannot be
+              undone.
+            </p>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => setDeleteTarget(null)}
+                disabled={isActionLoading}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="danger"
+                onClick={() => void runAction("delete", deleteTarget)}
+                disabled={isActionLoading}
+              >
+                {pendingAction === "delete" ? "Deleting..." : "Confirm Delete"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

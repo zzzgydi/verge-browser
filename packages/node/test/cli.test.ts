@@ -306,3 +306,78 @@ test('Camoufox command failure is nonzero and never retried', async () => {
   assert.equal(calls, 1);
   assert.match(io.err.join(''), /stale ref/);
 });
+
+test('sandbox create supports fingerprint-chromium and --fingerprint-seed', async () => {
+  const io = createIo();
+  let payload: unknown;
+  const exitCode = await runCli({
+    argv: [
+      'sandbox',
+      'create',
+      '--alias',
+      'fp-demo',
+      '--browser-engine',
+      'fingerprint-chromium',
+      '--fingerprint-seed',
+      '424242',
+      '--json',
+    ],
+    io,
+    clientFactory: (options) =>
+      new VergeClient({
+        ...options,
+        token: 'token',
+        fetchImpl: async (input, init) => {
+          assert.match(String(input), /\/sandbox$/);
+          payload = JSON.parse(String(init?.body));
+          return createJsonResponse(
+            201,
+            envelope({
+              id: 'sb_fp',
+              alias: 'fp-demo',
+              browser_engine: 'fingerprint-chromium',
+              fingerprint_seed: 424242,
+            }),
+          );
+        },
+      }),
+  });
+  assert.equal(exitCode, 0);
+  assert.deepEqual(payload, {
+    alias: 'fp-demo',
+    kind: 'xvfb_vnc',
+    browser_engine: 'fingerprint-chromium',
+    fingerprint_seed: 424242,
+  });
+});
+
+test('sandbox create rejects invalid --fingerprint-seed values strictly', async () => {
+  for (const bad of ['0x10', '1e3', '12.5', '0', '-5', '010', '', '2147483648', 'abc']) {
+    const io = createIo();
+    let called = false;
+    const exitCode = await runCli({
+      argv: [
+        'sandbox',
+        'create',
+        '--browser-engine',
+        'fingerprint-chromium',
+        '--fingerprint-seed',
+        bad,
+        '--json',
+      ],
+      io,
+      clientFactory: (options) =>
+        new VergeClient({
+          ...options,
+          token: 'token',
+          fetchImpl: async () => {
+            called = true;
+            return createJsonResponse(201, envelope({ id: 'sb_fp' }));
+          },
+        }),
+    });
+    assert.equal(exitCode, 2, `expected exit code 2 for --fingerprint-seed ${JSON.stringify(bad)}`);
+    assert.equal(called, false, `expected no HTTP call for --fingerprint-seed ${JSON.stringify(bad)}`);
+    assert.match(io.err.join(''), /--fingerprint-seed/);
+  }
+});

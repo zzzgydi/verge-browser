@@ -217,3 +217,27 @@ def test_python_cdp_ticket_options_match_skill(monkeypatch, capsys):
     assert main(['sandbox','cdp','demo','--mode','reusable','--ttl-sec','300','--json']) == 0
     assert calls == [{'mode':'reusable','ttl_sec':300}]
     assert json.loads(capsys.readouterr().out)['cdp_url'] == 'ws://test'
+
+
+def test_sdk_and_cli_select_fingerprint_chromium_engine() -> None:
+    from verge_browser_cli import build_parser
+
+    parsed = build_parser().parse_args(
+        ["sandbox", "create", "--browser-engine", "fingerprint-chromium", "--fingerprint-seed", "424242"]
+    )
+    assert parsed.browser_engine == "fingerprint-chromium"
+    assert parsed.fingerprint_seed == 424242
+
+    captured = {}
+
+    def handler(request):
+        captured.update(json.loads(request.content))
+        return httpx.Response(201, json={"code": 0, "message": "ok", "data": {"id": "sb_fp"}})
+
+    client = VergeClient(token="test", http_client=httpx.Client(transport=httpx.MockTransport(handler), base_url="http://test"))
+    try:
+        client.create_sandbox(browser_engine="fingerprint-chromium", fingerprint_seed=424242)
+    finally:
+        client.close()
+    assert captured["browser_engine"] == "fingerprint-chromium"
+    assert captured["fingerprint_seed"] == 424242

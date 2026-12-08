@@ -91,6 +91,7 @@ Response notes:
 | Engine | Runtime kinds | Requirements and limits |
 | --- | --- | --- |
 | `chromium` | `xvfb_vnc`, `xpra` | Default engine. No Cloak key required. |
+| `fingerprint-chromium` | `xvfb_vnc`, `xpra` | Requires [server setup](guides/fingerprint-chromium.md) with a host-mounted Linux `x86_64` binary. No license key required. Native CDP, GPU, and proxy support. Optional `fingerprint_seed` (positive 32-bit integer; deterministically derived from sandbox ID when omitted). |
 | `cloakbrowser` | `xvfb_vnc`, experimental `xpra` | Requires [server setup](guides/cloak.md). No GPU, authenticated proxies, or per-request image override. |
 | `camoufox` | `xvfb_vnc` | Requires [server setup](guides/camoufox.md). No GPU, proxies, per-request image override, or CDP. |
 

@@ -12,7 +12,7 @@ export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue
 export type JsonObject = { [key: string]: JsonValue };
 export type SandboxStatus = 'STARTING' | 'RUNNING' | 'STOPPED' | 'FAILED' | 'DEGRADED';
 export type SandboxKind = 'xvfb_vnc' | 'xpra';
-export type BrowserEngine = 'chromium' | 'cloakbrowser' | 'camoufox';
+export type BrowserEngine = 'chromium' | 'cloakbrowser' | 'camoufox' | 'fingerprint-chromium';
 export type AccessTicketMode = 'one_time' | 'reusable' | 'permanent';
 export type ScreenshotFormat = 'png' | 'jpeg' | 'webp';
 export type ScreenshotType = 'window' | 'page';
@@ -51,6 +51,7 @@ export interface SandboxResponse {
   alias?: string | null;
   kind: SandboxKind;
   browser_engine: BrowserEngine;
+  fingerprint_seed?: number | null;
   status: SandboxStatus;
   created_at: string;
   updated_at: string;
@@ -88,6 +89,7 @@ export interface CreateSandboxPayload {
   alias?: string;
   kind?: SandboxKind;
   browser_engine?: BrowserEngine;
+  fingerprint_seed?: number;
   width?: number;
   height?: number;
   timezone?: string;

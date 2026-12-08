@@ -92,7 +92,8 @@ type Sandbox = {
   id: string;
   alias: string | null;
   kind: "xvfb_vnc" | "xpra";
-  browser_engine: "chromium" | "cloakbrowser" | "camoufox";
+  browser_engine: "chromium" | "cloakbrowser" | "camoufox" | "fingerprint-chromium";
+  fingerprint_seed?: number | null;
   status: string;
   created_at: string;
   updated_at: string;
@@ -141,6 +142,38 @@ const ACCESS_PRESETS: AccessPreset[] = [
 
 const DEFAULT_SESSION_PRESET_KEY = "reusable_900";
 const DEFAULT_CDP_PRESET_KEY = "reusable_300";
+const MAX_FINGERPRINT_SEED = 2_147_483_647;
+
+function parseFingerprintSeedInput(raw: string): {
+  value?: number;
+  error?: string;
+} {
+  const trimmed = raw.trim();
+  if (!trimmed) return {};
+  if (!/^[1-9]\d*$/.test(trimmed)) {
+    return {
+      error: `Fingerprint seed must be a positive integer (1–${MAX_FINGERPRINT_SEED}).`,
+    };
+  }
+  const parsed = Number(trimmed);
+  if (
+    !Number.isSafeInteger(parsed) ||
+    parsed < 1 ||
+    parsed > MAX_FINGERPRINT_SEED
+  ) {
+    return {
+      error: `Fingerprint seed must be between 1 and ${MAX_FINGERPRINT_SEED}.`,
+    };
+  }
+  return { value: parsed };
+}
+
+function engineLabel(engine: Sandbox["browser_engine"]) {
+  if (engine === "cloakbrowser") return "CloakBrowser";
+  if (engine === "camoufox") return "Camoufox";
+  if (engine === "fingerprint-chromium") return "Fingerprint-Chromium";
+  return "Chromium";
+}
 
 function canPause(status: string) {
   return status !== "STOPPED";
@@ -423,6 +456,7 @@ export function App() {
   const [createKind, setCreateKind] = useState<"xvfb_vnc" | "xpra">("xvfb_vnc");
   const [createEngine, setCreateEngine] =
     useState<Sandbox["browser_engine"]>("chromium");
+  const [createFingerprintSeed, setCreateFingerprintSeed] = useState("");
   const [createResolution, setCreateResolution] = useState("1440x900");
   const [createEnableGpu, setCreateEnableGpu] = useState(false);
   const [sessionPresetKey, setSessionPresetKey] = useState(
@@ -463,12 +497,21 @@ export function App() {
   const camoufox = engines?.find(
     (engine) => engine.browser_engine === "camoufox",
   );
+  const fingerprintChromium = engines?.find(
+    (engine) => engine.browser_engine === "fingerprint-chromium",
+  );
+  const fingerprintSeedState =
+    createEngine === "fingerprint-chromium"
+      ? parseFingerprintSeedInput(createFingerprintSeed)
+      : {};
   const createKinds =
     createEngine === "camoufox"
       ? ["xvfb_vnc"]
       : createEngine === "cloakbrowser"
         ? (cloak?.kinds ?? [])
-        : ["xvfb_vnc", "xpra"];
+        : createEngine === "fingerprint-chromium"
+          ? (fingerprintChromium?.kinds ?? [])
+          : ["xvfb_vnc", "xpra"];
   const {
     detail: selected,
     error: detailError,
@@ -506,6 +549,10 @@ export function App() {
   }
 
   async function createSandbox() {
+    if (fingerprintSeedState.error) {
+      toast.error(fingerprintSeedState.error);
+      return;
+    }
     setPendingAction("create");
     try {
       const [resW, resH] = createResolution.split("x").map(Number);
@@ -515,12 +562,17 @@ export function App() {
           alias: createAlias || undefined,
           kind: createKind,
           browser_engine: createEngine,
+          ...(createEngine === "fingerprint-chromium" &&
+          fingerprintSeedState.value !== undefined
+            ? { fingerprint_seed: fingerprintSeedState.value }
+            : {}),
           width: resW,
           height: resH,
           enable_gpu: createEnableGpu,
         }),
       });
       setCreateAlias("");
+      setCreateFingerprintSeed("");
       await refresh();
       setSelectedId(detail.id);
       if (detail.status === "FAILED" || detail.status === "DEGRADED") {
@@ -808,9 +860,16 @@ export function App() {
                         setCreateKind(cloak?.kinds[0] ?? "xvfb_vnc");
                       setCreateEnableGpu(false);
                     }
+                    if (engine === "fingerprint-chromium") {
+                      if (!fingerprintChromium?.kinds.includes(createKind))
+                        setCreateKind(fingerprintChromium?.kinds[0] ?? "xvfb_vnc");
+                    }
                   }}
                 >
                   <option value="chromium">Chromium</option>
+                  <option value="fingerprint-chromium" disabled={!fingerprintChromium?.available}>
+                    Fingerprint-Chromium{fingerprintChromium?.available ? "" : " (not configured)"}
+                  </option>
                   <option value="camoufox" disabled={!camoufox?.available}>
                     Camoufox{camoufox?.available ? " (experimental)" : " (not configured)"}
                   </option>
@@ -819,6 +878,22 @@ export function App() {
                   </option>
                 </select>
               </label>
+              {createEngine === "fingerprint-chromium" ? (
+                <label className="seed-field">
+                  <span>
+                    Fingerprint Seed <span className="optional">(optional)</span>
+                  </span>
+                  <input
+                    inputMode="numeric"
+                    value={createFingerprintSeed}
+                    onChange={(event) =>
+                      setCreateFingerprintSeed(event.target.value)
+                    }
+                    placeholder="Auto-derived if empty (1–2147483647)"
+                    aria-invalid={Boolean(fingerprintSeedState.error)}
+                  />
+                </label>
+              ) : null}
               <label>
                 Desktop runtime
                 <select
@@ -857,7 +932,7 @@ export function App() {
                   <input
                     type="checkbox"
                     checked={createEnableGpu}
-                    disabled={createEngine !== "chromium"}
+                    disabled={createEngine !== "chromium" && createEngine !== "fingerprint-chromium"}
                     onChange={(event) =>
                       setCreateEnableGpu(event.target.checked)
                     }
@@ -871,7 +946,10 @@ export function App() {
                 disabled={
                   isActionLoading ||
                   !createKinds.includes(createKind) ||
-                  (createEngine === "cloakbrowser" && !cloak?.available) || (createEngine === "camoufox" && !camoufox?.available)
+                  (createEngine === "cloakbrowser" && !cloak?.available) ||
+                  (createEngine === "camoufox" && !camoufox?.available) ||
+                  (createEngine === "fingerprint-chromium" && !fingerprintChromium?.available) ||
+                  Boolean(fingerprintSeedState.error)
                 }
               >
                 <Icon name="plus" />
@@ -879,6 +957,11 @@ export function App() {
               </button>
             </fieldset>
           </form>
+          {fingerprintSeedState.error ? (
+            <p className="engine-hint error-text" role="alert">
+              {fingerprintSeedState.error}
+            </p>
+          ) : null}
           {enginesError ? (
             <p className="engine-hint error-text" role="alert">
               Could not check browser availability. Refresh to try again.
@@ -886,6 +969,9 @@ export function App() {
           ) : null}
           {cloak && !cloak.available ? (
             <p className="muted engine-hint">{cloak.reason}</p>
+          ) : null}
+          {fingerprintChromium && !fingerprintChromium.available ? (
+            <p className="muted engine-hint">{fingerprintChromium.reason}</p>
           ) : null}
           {createEngine === "cloakbrowser" ? (
             <p className="muted engine-hint">
@@ -956,11 +1042,7 @@ export function App() {
                       <span className="mono sandbox-id">{sandbox.id}</span>
                     ) : null}
                     <span className="list-item-meta">
-                      <span>
-                        {sandbox.browser_engine === "cloakbrowser"
-                          ? "CloakBrowser"
-                          : sandbox.browser_engine === "camoufox" ? "Camoufox" : "Chromium"}
-                      </span>
+                      <span>{engineLabel(sandbox.browser_engine)}</span>
                       <span>
                         {sandbox.kind === "xpra" ? "Xpra" : "Xvfb + VNC"}
                       </span>
@@ -1060,9 +1142,7 @@ export function App() {
                 <dl className="detail-grid">
                   <div>
                     <dt>Browser engine</dt>
-                    <dd>
-                      {selected.browser_engine === "cloakbrowser" ? "CloakBrowser" : selected.browser_engine === "camoufox" ? "Camoufox" : "Chromium"}
-                    </dd>
+                    <dd>{engineLabel(selected.browser_engine)}</dd>
                   </div>
                   <div>
                     <dt>Desktop runtime</dt>

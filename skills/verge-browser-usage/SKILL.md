@@ -16,6 +16,7 @@ Use this skill for an already deployed Verge Browser service. For installation o
 | `browser_engine` | Automation | Do not use |
 | --- | --- | --- |
 | `chromium` | `agent-browser --cdp "$CDP_URL" ...` | Camoufox commands |
+| `fingerprint-chromium` | `agent-browser --cdp "$CDP_URL" ...` | Camoufox commands |
 | `cloakbrowser` | `agent-browser --cdp "$CDP_URL" ...` | A separate local Cloak launch |
 | `camoufox` | `verge-browser browser open/snapshot/click/fill/... ID ...` | CDP, `agent-browser`, local `camoufox-cli open` |
 | Missing or unknown | Check server version / `GET /runtime/engines`; stop engine-specific commands until resolved | Guessing or launching a different browser |
@@ -37,7 +38,7 @@ verge-browser sandbox list --json
 verge-browser sandbox get demo --json
 ```
 
-## Chromium and CloakBrowser
+## Chromium, Fingerprint-Chromium and CloakBrowser
 
 ```bash
 verge-browser sandbox create --alias demo --browser-engine chromium --json
@@ -50,7 +51,7 @@ agent-browser --cdp "$CDP_URL" snapshot -i
 agent-browser --cdp "$CDP_URL" click @e3
 ```
 
-Cloak uses `--browser-engine cloakbrowser` and the same CDP flow, after server configuration. Free Cloak keys support one active browser; pause the previous Cloak sandbox first.
+`fingerprint-chromium` uses `--browser-engine fingerprint-chromium` (with optional `--fingerprint-seed <int>`) and the same CDP flow; it requires no license key and supports both `xvfb_vnc` and `xpra`. Cloak uses `--browser-engine cloakbrowser` and the same CDP flow, after server configuration. Free Cloak keys support one active browser; pause the previous Cloak sandbox first.
 
 CDP tickets default to reusable with a 60-second TTL; obtain a fresh URL after expiry. Session tickets default to one-time. Avoid permanent tickets unless explicitly needed. Refresh snapshots after navigation, DOM changes, tab changes, or human input. See [references/agent-browser-examples.md](references/agent-browser-examples.md) for CDP-only examples.
 

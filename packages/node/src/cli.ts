@@ -38,7 +38,8 @@ interface GlobalOptions {
 interface SandboxOptions extends GlobalOptions {
   alias?: string;
   kind?: "xvfb_vnc" | "xpra";
-  browserEngine?: "chromium" | "cloakbrowser" | "camoufox";
+  browserEngine?: "chromium" | "cloakbrowser" | "camoufox" | "fingerprint-chromium";
+  fingerprintSeed?: number | string;
   width?: number;
   height?: number;
   timezone?: string;
@@ -93,6 +94,7 @@ const VALUE_OPTIONS = new Map<string, string>([
   ["--output", "--output <path>"],
   ["--mode", "--mode <mode>"],
   ["--ttl-sec", "--ttl-sec <seconds>"],
+  ["--fingerprint-seed", "--fingerprint-seed <seed>"],
   ["--timezone", "--timezone <timezone>"],
   ["--locale", "--locale <locale>"],
 ]);
@@ -103,6 +105,9 @@ const defaultIo: CliIo = {
   stdout: { log: (message) => console.log(message) },
   stderr: { error: (message) => console.error(message) },
 };
+
+const MAX_FINGERPRINT_SEED = 2_147_483_647;
+const POSITIVE_DECIMAL_INT_RE = /^[1-9]\d*$/;
 
 function parseDimensionOption(
   name: "--width" | "--height" | "--ttl-sec",
@@ -121,6 +126,33 @@ function parseDimensionOption(
   throw new VergeConfigError(
     `option \`${name} <${name.slice(2)}>\` value is invalid`,
   );
+}
+
+function parseFingerprintSeedOption(
+  value: number | string | Array<number | string> | undefined | null,
+): number | undefined {
+  if (Array.isArray(value)) {
+    if (value.length === 0) return undefined;
+    return parseFingerprintSeedOption(value[value.length - 1]);
+  }
+  if (value === undefined || value === null) return undefined;
+  const raw = typeof value === "number" ? String(value) : value.trim();
+  if (!POSITIVE_DECIMAL_INT_RE.test(raw)) {
+    throw new VergeConfigError(
+      `option \`--fingerprint-seed <seed>\` must be a positive 32-bit integer (1..${MAX_FINGERPRINT_SEED})`,
+    );
+  }
+  const parsed = Number(raw);
+  if (
+    !Number.isSafeInteger(parsed) ||
+    parsed < 1 ||
+    parsed > MAX_FINGERPRINT_SEED
+  ) {
+    throw new VergeConfigError(
+      `option \`--fingerprint-seed <seed>\` must be a positive 32-bit integer (1..${MAX_FINGERPRINT_SEED})`,
+    );
+  }
+  return parsed;
 }
 
 function parseJsonObjectOption(
@@ -199,7 +231,14 @@ function createCli(
     )
     .option("--alias <alias>", "Sandbox alias")
     .option("--kind <kind>", "Sandbox kind: xvfb_vnc or xpra")
-    .option("--browser-engine <engine>", "Browser engine: chromium, cloakbrowser or camoufox")
+    .option(
+      "--browser-engine <engine>",
+      "Browser engine: chromium, cloakbrowser, camoufox or fingerprint-chromium",
+    )
+    .option(
+      "--fingerprint-seed <seed>",
+      "Positive 32-bit fingerprint seed (fingerprint-chromium only)",
+    )
     .option("--width <width>", "Viewport width in pixels", { type: ["number"] })
     .option("--height <height>", "Viewport height in pixels", {
       type: ["number"],
@@ -225,6 +264,9 @@ function createCli(
         if (action === "create") {
           const width = parseDimensionOption("--width", options.width);
           const height = parseDimensionOption("--height", options.height);
+          const fingerprintSeed = parseFingerprintSeedOption(
+            options.fingerprintSeed,
+          );
           const metadata = parseJsonObjectOption(
             "--metadata",
             options.metadata,
@@ -233,6 +275,7 @@ function createCli(
             ...(options.alias ? { alias: options.alias } : {}),
             ...(options.kind ? { kind: options.kind } : { kind: "xvfb_vnc" }),
             ...(options.browserEngine ? { browser_engine: options.browserEngine } : {}),
+            ...(fingerprintSeed !== undefined ? { fingerprint_seed: fingerprintSeed } : {}),
             ...(width !== undefined ? { width } : {}),
             ...(height !== undefined ? { height } : {}),
             ...(options.timezone ? { timezone: options.timezone } : {}),
@@ -451,6 +494,10 @@ function validateGlobalOptionValues(argv: string[]): void {
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === undefined) continue;
+    if (arg.startsWith("--fingerprint-seed=")) {
+      parseFingerprintSeedOption(arg.slice("--fingerprint-seed=".length));
+      continue;
+    }
     const optionName = VALUE_OPTIONS.get(arg);
     if (!optionName) continue;
 
@@ -462,6 +509,9 @@ function validateGlobalOptionValues(argv: string[]): void {
       (TOP_LEVEL_COMMANDS.has(next) && afterNext !== undefined);
     if (valueLooksMissing) {
       throw new VergeConfigError(`option \`${optionName}\` value is missing`);
+    }
+    if (arg === "--fingerprint-seed") {
+      parseFingerprintSeedOption(next);
     }
     index += 1;
   }

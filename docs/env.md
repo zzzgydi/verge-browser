@@ -166,3 +166,15 @@ Chromium does not require these settings. The [Cloak Compose overlay](guides/clo
 - `VERGE_CAMOUFOX_RUNTIME_IMAGE`: defaults to `verge-browser-runtime-camoufox:local`.
 
 See [Camoufox setup and license boundary](guides/camoufox.md). It does not change the default Chromium engine.
+
+## Optional Fingerprint-Chromium
+
+`fingerprint-chromium` uses the standard lightweight `xvfb_vnc` / `xpra` runtime images and mounts a separately downloaded Linux `x86_64` (amd64) build from the host. No license key is required.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `VERGE_FINGERPRINT_CHROMIUM_ENABLED` | `false` | Enable the optional `fingerprint-chromium` engine in the API and admin console. |
+| `VERGE_FINGERPRINT_CHROMIUM_BINARY_DIR` | unset | Absolute Docker-host directory containing the extracted Linux `x86_64` `fingerprint-chromium` build; mounted read-only at `/opt/verge/fingerprint-chromium`. |
+| `VERGE_FINGERPRINT_CHROMIUM_BINARY` | `chrome` | Relative path to the executable inside `VERGE_FINGERPRINT_CHROMIUM_BINARY_DIR`. |
+
+See [Fingerprint-Chromium setup](guides/fingerprint-chromium.md).

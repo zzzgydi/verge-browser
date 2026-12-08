@@ -45,6 +45,7 @@ class VergeClient:
         alias: str | None = None,
         kind: str = "xvfb_vnc",
         browser_engine: str = "chromium",
+        fingerprint_seed: int | None = None,
         width: int = 1440,
         height: int = 900,
         timezone: str | None = None,
@@ -67,6 +68,8 @@ class VergeClient:
         }
         if alias is not None:
             payload["alias"] = alias
+        if fingerprint_seed is not None:
+            payload["fingerprint_seed"] = fingerprint_seed
         if timezone is not None:
             payload["timezone"] = timezone
         if locale is not None:

@@ -1056,4 +1056,79 @@ describe("sandbox dashboard", () => {
       ).toBe(true);
     });
   });
+
+  it("supports fingerprint-chromium selection, availability hint, and CDP actions", async () => {
+    const fpSandbox = {
+      ...sandbox,
+      id: "sb_fp",
+      alias: "fp-browser",
+      browser_engine: "fingerprint-chromium",
+      fingerprint_seed: 123456,
+    };
+    const fpEngines = [
+      ...engines,
+      {
+        browser_engine: "fingerprint-chromium",
+        available: true,
+        reason: null,
+        kinds: ["xvfb_vnc", "xpra"],
+        automation: "cdp",
+      },
+    ];
+    let createBody: Record<string, unknown> | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.endsWith("/runtime/engines")) return response(fpEngines);
+        if (url.endsWith("/browser/screenshot")) return response(screenshot);
+        if (url.endsWith("/sandbox") && init?.method === "POST") {
+          createBody = JSON.parse(String(init.body));
+          return response(fpSandbox, 201);
+        }
+        if (url.endsWith("/sandbox")) return response([fpSandbox]);
+        return response(fpSandbox);
+      }),
+    );
+
+    renderApp();
+
+    const engineSelect = (await screen.findByLabelText("Browser engine")) as HTMLSelectElement;
+    const fpOption = within(engineSelect).getByRole("option", {
+      name: "Fingerprint-Chromium",
+    }) as HTMLOptionElement;
+    expect(fpOption.disabled).toBe(false);
+
+    expect(screen.queryByLabelText(/Fingerprint Seed/i)).toBeNull();
+
+    fireEvent.change(engineSelect, { target: { value: "fingerprint-chromium" } });
+
+    const seedInput = screen.getByLabelText(/Fingerprint Seed/i) as HTMLInputElement;
+    const createBtn = screen.getByRole("button", { name: "Create Sandbox" }) as HTMLButtonElement;
+
+    fireEvent.change(seedInput, { target: { value: "0" } });
+    expect(screen.getByRole("alert").textContent).toMatch(/positive integer/i);
+    expect(createBtn.disabled).toBe(true);
+
+    fireEvent.change(seedInput, { target: { value: "2147483648" } });
+    expect(screen.getByRole("alert").textContent).toMatch(/between 1 and 2147483647/i);
+    expect(createBtn.disabled).toBe(true);
+
+    fireEvent.change(seedInput, { target: { value: "123456" } });
+    expect(createBtn.disabled).toBe(false);
+
+    fireEvent.click(createBtn);
+
+    await waitFor(() =>
+      expect(createBody).toMatchObject({
+        browser_engine: "fingerprint-chromium",
+        fingerprint_seed: 123456,
+        kind: "xvfb_vnc",
+      }),
+    );
+
+    expect(
+      await screen.findByRole("button", { name: "Connect CDP" }),
+    ).toBeTruthy();
+    expect(screen.getAllByText("Fingerprint-Chromium").length).toBeGreaterThan(0);
+  });
 });

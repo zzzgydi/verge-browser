@@ -26,9 +26,12 @@ await writeFile(join(directory, 'consumer.ts'), `
 import { VergeClient, type BrowserEngine, type CreateSandboxPayload } from 'verge-browser';
 import { runCli } from 'verge-browser/cli';
 const engine: BrowserEngine = 'camoufox';
+const fpEngine: BrowserEngine = 'fingerprint-chromium';
 const payload: CreateSandboxPayload = { browser_engine: engine };
+const fpPayload: CreateSandboxPayload = { browser_engine: fpEngine, fingerprint_seed: 424242 };
 const client = new VergeClient({ token: 'package-test' });
 void client.createSandbox(payload);
+void client.createSandbox(fpPayload);
 void client.browserCommand('fox', { action: 'snapshot', interactive: true });
 void runCli;
 `);
@@ -54,6 +57,8 @@ try {
   const sandboxHelp = await exec(binary, ['sandbox', '--help'], { env });
   assert.match(sandboxHelp.stdout, /--browser-engine/);
   assert.match(sandboxHelp.stdout, /camoufox/);
+  assert.match(sandboxHelp.stdout, /fingerprint-chromium/);
+  assert.match(sandboxHelp.stdout, /--fingerprint-seed/);
   const browserHelp = await exec(binary, ['browser', '--help'], { env });
   assert.match(browserHelp.stdout, /snapshot/);
   assert.match(browserHelp.stdout, /--tab/);
@@ -71,10 +76,25 @@ await client.browserCommand('fox', { action: 'snapshot', interactive: true });
   assert.deepEqual(requests.shift().body, { kind: 'xvfb_vnc', browser_engine: 'camoufox' });
   assert.deepEqual(requests.shift(), { method: 'POST', url: '/sandbox/fox/browser/command', authorization: 'Bearer package-test', body: { action: 'snapshot', interactive: true } });
 
-  for (const engine of ['chromium', 'cloakbrowser', 'camoufox']) {
+  for (const engine of ['chromium', 'cloakbrowser', 'camoufox', 'fingerprint-chromium']) {
     await exec(binary, ['sandbox', 'create', '--browser-engine', engine, '--json'], { env });
     assert.deepEqual(requests.shift(), { method: 'POST', url: '/sandbox', authorization: 'Bearer package-test', body: { kind: 'xvfb_vnc', browser_engine: engine } });
   }
+
+  await exec(binary, ['sandbox', 'create', '--browser-engine', 'fingerprint-chromium', '--fingerprint-seed', '424242', '--json'], { env });
+  assert.deepEqual(requests.shift(), { method: 'POST', url: '/sandbox', authorization: 'Bearer package-test', body: { kind: 'xvfb_vnc', browser_engine: 'fingerprint-chromium', fingerprint_seed: 424242 } });
+
+  for (const badSeed of ['0x10', '1e3', '12.5', '0', '-5', '2147483648']) {
+    await assert.rejects(
+      exec(binary, ['sandbox', 'create', '--browser-engine', 'fingerprint-chromium', '--fingerprint-seed', badSeed, '--json'], { env }),
+      error => {
+        assert.equal(error.code, 2);
+        assert.match(JSON.parse(error.stderr).error, /--fingerprint-seed/);
+        return true;
+      },
+    );
+  }
+  assert.equal(requests.length, 0, 'Invalid --fingerprint-seed must fail before sending a request');
 
   const commands = [
     [['open', 'https://example.com', '--tab', 'research'], { action: 'open', url: 'https://example.com', tab: 'research' }],

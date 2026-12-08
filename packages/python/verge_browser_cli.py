@@ -35,7 +35,12 @@ def build_parser() -> argparse.ArgumentParser:
     create = sandbox_subparsers.add_parser("create", parents=[parent_parser])
     create.add_argument("--alias", default=None)
     create.add_argument("--kind", default="xvfb_vnc", choices=["xvfb_vnc", "xpra"])
-    create.add_argument("--browser-engine", default="chromium", choices=["chromium", "cloakbrowser", "camoufox"])
+    create.add_argument(
+        "--browser-engine",
+        default="chromium",
+        choices=["chromium", "cloakbrowser", "camoufox", "fingerprint-chromium"],
+    )
+    create.add_argument("--fingerprint-seed", type=int, default=None, dest="fingerprint_seed")
     create.add_argument("--width", type=int, default=1440)
     create.add_argument("--height", type=int, default=900)
     create.add_argument("--timezone", default=None)
@@ -223,6 +228,7 @@ def _dispatch(client: VergeClient, args: argparse.Namespace) -> Any:
             alias=args.alias,
             kind=args.kind,
             browser_engine=args.browser_engine,
+            fingerprint_seed=args.fingerprint_seed,
             width=args.width,
             height=args.height,
             timezone=args.timezone,

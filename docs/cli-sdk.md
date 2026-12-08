@@ -141,8 +141,10 @@ Read `sandbox get ID --json` before selecting an automation command.
 
 | Engine | Automation |
 | --- | --- |
-| `chromium`, `cloakbrowser` | Use `agent-browser --cdp` with a ticketed CDP URL. |
+| `chromium`, `fingerprint-chromium`, `cloakbrowser` | Use `agent-browser --cdp` with a ticketed CDP URL. |
 | `camoufox` | Use the [managed commands](../skills/verge-browser-usage/references/camoufox.md), such as `verge-browser browser snapshot ID -i`. |
+
+For `fingerprint-chromium`, pass `--browser-engine fingerprint-chromium` and optionally `--fingerprint-seed <int>` on `sandbox create`. See [Fingerprint-Chromium setup](guides/fingerprint-chromium.md).
 
 Both Node and Python CLIs use the same syntax. Managed commands call the remote sandbox. They never start a local browser.
 

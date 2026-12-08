@@ -1,20 +1,21 @@
-FROM python:3.11-slim
+FROM python:3.11-slim-bookworm
 
 ENV DEBIAN_FRONTEND=noninteractive \
     DISPLAY=:99 \
-    XVFB_WHD=1280x1024x24 \
+    XVFB_WHD=1440x900x24 \
     BROWSER_REMOTE_DEBUGGING_PORT=9222 \
     EXPOSED_CDP_PORT=9223 \
     VNC_SERVER_PORT=5900 \
     WEBSOCKET_PROXY_PORT=6080 \
-    BROWSER_WINDOW_WIDTH=1280 \
-    BROWSER_WINDOW_HEIGHT=1024 \
+    BROWSER_WINDOW_WIDTH=1440 \
+    BROWSER_WINDOW_HEIGHT=900 \
     BROWSER_DOWNLOAD_DIR=/workspace/downloads \
     BROWSER_USER_DATA_DIR=/workspace/browser-profile \
     DEFAULT_URL=about:blank
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     chromium \
+    chromium-l10n \
     xvfb \
     openbox \
     x11vnc \
@@ -45,7 +46,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fcitx5-frontend-qt5 \
     dbus-x11 \
     locales \
-    && echo "zh_CN.UTF-8 UTF-8" > /etc/locale.gen \
+    tzdata \
+    && printf "en_US.UTF-8 UTF-8\nzh_CN.UTF-8 UTF-8\n" > /etc/locale.gen \
     && locale-gen \
     && (find /usr/lib -name gtk-query-immodules-3.0 -exec {} --update-cache \; || true) \
     && rm -rf /var/lib/apt/lists/*

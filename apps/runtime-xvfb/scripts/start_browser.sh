@@ -2,8 +2,9 @@
 set -euo pipefail
 
 DISPLAY_NUM="${DISPLAY:-:99}"
-BROWSER_WINDOW_WIDTH="${BROWSER_WINDOW_WIDTH:-1280}"
-BROWSER_WINDOW_HEIGHT="${BROWSER_WINDOW_HEIGHT:-1024}"
+BROWSER_WINDOW_WIDTH="${BROWSER_WINDOW_WIDTH:-1440}"
+BROWSER_WINDOW_HEIGHT="${BROWSER_WINDOW_HEIGHT:-900}"
+BROWSER_LOCALE="${BROWSER_LOCALE:-zh-CN}"
 BROWSER_USER_DATA_DIR="${BROWSER_USER_DATA_DIR:-/workspace/browser-profile}"
 BROWSER_DOWNLOAD_DIR="${BROWSER_DOWNLOAD_DIR:-/workspace/downloads}"
 DEFAULT_URL="${DEFAULT_URL:-https://github.com/zzzgydi/verge-browser}"
@@ -16,9 +17,9 @@ export XMODIFIERS="@im=fcitx"
 export GTK_IM_MODULE="fcitx"
 export QT_IM_MODULE="fcitx"
 export CLUTTER_IM_MODULE="fcitx"
-export LC_ALL=zh_CN.UTF-8
-export LANG=zh_CN.UTF-8
-export LC_CTYPE=zh_CN.UTF-8
+export LANG="${LANG:-zh_CN.UTF-8}"
+export LC_ALL="${LC_ALL:-${LANG}}"
+export LC_CTYPE="${LC_CTYPE:-${LC_ALL}}"
 
 # Wait for fcitx5 to be ready
 echo "Waiting for fcitx5 to be ready..."
@@ -97,7 +98,7 @@ if [ -n "${NO_PROXY:-}" ]; then
 fi
 
 exec chromium \
-  --lang=zh-CN \
+  --lang="${BROWSER_LOCALE}" \
   --gtk-version=3 \
   --enable-features=UseOzonePlatform \
   --ozone-platform=x11 \
@@ -108,15 +109,16 @@ exec chromium \
   --no-default-browser-check \
   --disable-background-networking \
   --disable-dev-shm-usage \
+  --disable-blink-features=AutomationControlled \
+  --force-webrtc-ip-handling-policy=disable_non_proxied_udp \
   "${GPU_FLAGS[@]}" \
-  --disable-popup-blocking \
   --disable-features=TranslateUI \
-  "${PROXY_FLAGS[@]}" \
+  "${PROXY_FLAGS[@]+"${PROXY_FLAGS[@]}"}" \
   --window-position=0,0 \
   --window-size="${BROWSER_WINDOW_WIDTH},${BROWSER_WINDOW_HEIGHT}" \
   --start-maximized \
   --user-data-dir="${BROWSER_USER_DATA_DIR}" \
-  --remote-debugging-address=0.0.0.0 \
+  --remote-debugging-address=127.0.0.1 \
   --remote-debugging-port=9222 \
   --disk-cache-dir=/tmp/chrome-cache \
   --force-color-profile=srgb \

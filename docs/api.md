@@ -413,3 +413,69 @@ Results use the `{code,message,data}` envelope. Runtime failures return 502 with
 
 Camoufox rejects CDP WebSocket access. CDP ticket requests return 409.
 Camoufox screenshots support PNG and do not accept a CDP target ID.
+
+## Session State (Cross-Engine Import/Export)
+
+Export and import cookies and `localStorage` across any running Verge Browser engine (`chromium`, `fingerprint-chromium`, `cloakbrowser`, `camoufox`) using a Playwright-compatible JSON format.
+
+**Security:** Exported state files contain live session cookies and tokens. Never print them to logs/reports or commit them to Git.
+
+### `GET /sandbox/{sandbox_id}/state`
+
+Export session state from a `RUNNING` sandbox. Returns `409` if the sandbox is not `RUNNING`.
+
+Query parameters:
+
+- `include_local_storage` (boolean, default `true`): include `window.localStorage` for open `http(s)` origins.
+
+Example `data` payload:
+
+```json
+{
+  "version": 1,
+  "exported_at": "2026-04-01T12:00:00Z",
+  "browser_engine": "chromium",
+  "urls": ["https://example.com/dashboard"],
+  "cookies": [
+    {
+      "name": "session_id",
+      "value": "...",
+      "domain": ".example.com",
+      "path": "/",
+      "expires": -1,
+      "httpOnly": true,
+      "secure": true,
+      "sameSite": "Lax"
+    }
+  ],
+  "origins": [
+    {
+      "origin": "https://example.com",
+      "localStorage": [{ "name": "theme", "value": "dark" }]
+    }
+  ]
+}
+```
+
+### `POST /sandbox/{sandbox_id}/state`
+
+Import session state into a `RUNNING` sandbox. Returns `409` if not `RUNNING`, `413` if the body exceeds `VERGE_STATE_MAX_BYTES` (default 5 MiB), and `422` on schema validation errors.
+
+Request:
+
+```json
+{
+  "state": { "version": 1, "cookies": [], "origins": [] },
+  "mode": "merge",
+  "restore_url": "https://example.com/dashboard",
+  "inject_local_storage": true
+}
+```
+
+Limits and behavior:
+
+- `cookies` max 5000 items; `origins` max 200 items (`http://`/`https://` origins only).
+- `mode`: `"merge"` (default) adds/overwrites cookies; `"replace"` clears existing cookies before importing.
+- Unopened origins for `localStorage` injection are capped at 10 per import and injected via an intercepted blank document (zero external network requests).
+- Response contains only counts, `restored_url`, and sanitized `warnings` (never plaintext cookie or `localStorage` values).
+

@@ -51,7 +51,12 @@ verge-browser files write shopping /workspace/notes.txt --content "hello verge" 
 verge-browser files upload shopping ./local-file.txt --json
 verge-browser files download shopping /workspace/notes.txt --output ./notes.txt --json
 verge-browser files rm shopping /workspace/notes.txt --json
+verge-browser state export shopping --output ./state.json --json
+verge-browser state import target-fox --input ./state.json --mode replace --restore-url https://example.com --json
+verge-browser sandbox create --alias target-fox --browser-engine camoufox --state-file ./state.json --state-mode replace --restore-url https://example.com --json
 ```
+
+**Security:** Session state files contain live authentication cookies and `localStorage` secrets. `--output` writes files with `0600` permissions and prints only a sanitized summary to stdout. Never print, paste, or commit state files to Git.
 
 Notes:
 
@@ -81,6 +86,9 @@ xpra_sandbox = client.create_sandbox(alias="manual-step", kind="xpra")
 detail = client.get_sandbox("shopping")
 cdp = client.get_cdp_info("shopping", mode="reusable", ttl_sec=300)
 session = client.get_session_url("shopping")
+state = client.export_state("shopping")
+client.wait_for_sandbox_ready("target-fox")
+imported = client.import_state("target-fox", state, mode="replace", restore_url="https://example.com")
 ```
 
 `cdp["cdp_url"]` is a signed-ticket WebSocket URL ready for direct use.
@@ -112,6 +120,12 @@ const cdp = await client.getCdpInfo("shopping", {
   ttl_sec: 300,
 });
 const session = await client.getSessionUrl("shopping");
+const state = await client.exportState("shopping");
+await client.waitForSandboxReady("target-fox");
+const imported = await client.importState("target-fox", state, {
+  mode: "replace",
+  restore_url: "https://example.com",
+});
 ```
 
 ## Human-in-the-Loop Workflow

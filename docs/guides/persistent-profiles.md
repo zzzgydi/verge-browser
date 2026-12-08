@@ -66,3 +66,15 @@ Use separate sandboxes for independent accounts. Do not share a profile director
 For recovery after disk loss, back up the sandbox directory and its metadata. Verge Browser has no built-in backup or restore service.
 
 The persistence unit tests cover workspace reuse and startup reconciliation. They do not establish that any particular website's login or running tabs survive a lifecycle operation.
+
+## Cross-Engine Session State Transfer
+
+On-disk browser profiles are engine-specific (for example, a Chromium profile directory cannot be mounted into Camoufox). To transfer login state between sandboxes or across engines (`chromium`, `fingerprint-chromium`, `cloakbrowser`, `camoufox`), use the session state API or CLI:
+
+```bash
+verge-browser state export source-sb --output ./session-state.json --json
+verge-browser sandbox create --alias target-sb --browser-engine camoufox --state-file ./session-state.json --state-mode replace --restore-url https://example.com --json
+```
+
+**Security:** Exported state files contain live session cookies and `localStorage` tokens. The CLI creates `--output` files with `0600` permissions and omits plaintext values from stdout. Never print, paste, or commit state files to version control, and delete temporary state files once transferred.
+

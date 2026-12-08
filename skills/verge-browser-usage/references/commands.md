@@ -40,7 +40,12 @@ verge-browser browser screenshot shopping --type window --format png --output ./
 verge-browser files list shopping /workspace --json
 verge-browser files upload shopping ./local-file.txt --json
 verge-browser files download shopping /workspace/notes.txt --output ./notes.txt --json
+verge-browser state export shopping --output ./state.json --json
+verge-browser state import target-fox --input ./state.json --mode replace --restore-url https://example.com --json
+verge-browser sandbox create --alias target-fox --browser-engine camoufox --state-file ./state.json --state-mode replace --restore-url https://example.com --json
 ```
+
+**Security:** Exported state files contain live session cookies and tokens. Never print their contents or commit them to Git.
 
 ## Python SDK
 
@@ -51,6 +56,9 @@ client = VergeClient()
 sandbox = client.create_sandbox(alias="shopping", width=1440, height=900)
 cdp = client.get_cdp_info("shopping", mode="reusable", ttl_sec=300)
 session = client.get_session_url("shopping")
+state = client.export_state("shopping")
+client.wait_for_sandbox_ready("target-fox")
+client.import_state("target-fox", state, mode="replace", restore_url="https://example.com")
 ```
 
 ## Node SDK
@@ -67,6 +75,12 @@ const sandbox = await client.createSandbox({ alias: "shopping" });
 const cdp = await client.getCdpInfo("shopping", {
   mode: "reusable",
   ttl_sec: 300,
+});
+const state = await client.exportState("shopping");
+await client.waitForSandboxReady("target-fox");
+await client.importState("target-fox", state, {
+  mode: "replace",
+  restore_url: "https://example.com",
 });
 ```
 

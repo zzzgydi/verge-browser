@@ -89,4 +89,16 @@ Session URLs show the same live browser used by automation. For MFA or other hum
 
 Pause/resume retains the profile and identity. Restart is explicit. `sandbox rm` deletes the sandbox **and its profile/files**; use it only when deletion is intended.
 
+## Cross-engine session state
+
+Transfer cookies and `localStorage` across any running engines (`chromium`, `fingerprint-chromium`, `cloakbrowser`, `camoufox`):
+
+```bash
+verge-browser state export source-id --output ./state.json --json
+verge-browser state import target-id --input ./state.json --mode replace --restore-url https://example.com --json
+verge-browser sandbox create --alias target-id --browser-engine camoufox --state-file ./state.json --state-mode replace --restore-url https://example.com --json
+```
+
+**Security:** Always pass `--output` when exporting so secrets are written with `0600` permissions instead of stdout. Never print, log, paste in reports, or commit state files to Git.
+
 See [references/commands.md](references/commands.md) for the shared API/SDK patterns. Camoufox exceptions in this skill take precedence over CDP-only examples.

@@ -151,7 +151,7 @@ def prepare_profile(root: Path, profile: Path, state: Path, locale: str, timezon
 
 def launch_args(executable: Path, profile: Path, saved: dict, env: dict[str, str]) -> list[str]:
     try:
-        width, height = int(env.get("BROWSER_WINDOW_WIDTH", "1280")), int(env.get("BROWSER_WINDOW_HEIGHT", "1024"))
+        width, height = int(env.get("BROWSER_WINDOW_WIDTH", "1440")), int(env.get("BROWSER_WINDOW_HEIGHT", "900"))
     except ValueError as exc:
         raise RuntimeFailure("INVALID_DISPLAY", "Browser dimensions must be integers.") from exc
     if not 320 <= width <= 7680 or not 240 <= height <= 4320:

@@ -29,8 +29,8 @@ class Settings(BaseSettings):
     sandbox_runtime_network: str = "bridge"
     sandbox_runtime_mode: str = "docker"
     sandbox_default_url: str = "https://github.com/zzzgydi/verge-browser"
-    sandbox_default_width: int = 1280
-    sandbox_default_height: int = 1024
+    sandbox_default_width: int = 1440
+    sandbox_default_height: int = 900
     sandbox_session_port: int = 6080
     sandbox_session_port_xvfb_vnc: int = 6080
     sandbox_session_port_xpra: int = 14500

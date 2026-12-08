@@ -423,7 +423,7 @@ export function App() {
   const [createKind, setCreateKind] = useState<"xvfb_vnc" | "xpra">("xvfb_vnc");
   const [createEngine, setCreateEngine] =
     useState<Sandbox["browser_engine"]>("chromium");
-  const [createResolution, setCreateResolution] = useState("1280x1024");
+  const [createResolution, setCreateResolution] = useState("1440x900");
   const [createEnableGpu, setCreateEnableGpu] = useState(false);
   const [sessionPresetKey, setSessionPresetKey] = useState(
     DEFAULT_SESSION_PRESET_KEY,

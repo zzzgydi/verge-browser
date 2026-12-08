@@ -99,7 +99,7 @@ def test_native_headed_args_keep_verge_cdp_and_geometry(modules, installed, disp
     saved = modules.runtime.prepare_profile(root, root / "profile", root / "state", "zh-CN", "UTC")
     args = modules.runtime.launch_args(binary, root / "profile", saved, {"DISPLAY": display, "BROWSER_WINDOW_WIDTH": "1400", "DEFAULT_URL": "--not-a-flag"})
     assert f"--display={display}" in args
-    assert "--window-size=1400,1024" in args
+    assert "--window-size=1400,900" in args
     assert "--remote-debugging-port=9222" in args
     assert "--remote-debugging-address=127.0.0.1" in args
     assert f"--fingerprint={saved['seed']}" in args

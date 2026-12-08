@@ -19,6 +19,7 @@ from app.models.sandbox import SandboxKind
 from app.schemas.common import ApiEnvelope, ok
 from app.schemas.sandbox import CreateSessionTicketRequest, CreateSessionTicketResponse
 from app.services.session import session_service
+from app.utils.ws import connect_internal_ws
 
 router = APIRouter(prefix="/sandbox/{sandbox_id}/session", tags=["session"])
 _sessions: dict[str, dict[str, str | datetime | None]] = {}
@@ -177,8 +178,9 @@ async def _session_ws_proxy(websocket: WebSocket, sandbox_id: str) -> None:
     client_subprotocol = "binary" if "binary" in requested_subprotocols else None
     upstream_url = session_service.upstream_ws_url(sandbox, str(websocket.query_params))
     try:
-        upstream = await websockets.connect(
+        upstream = await connect_internal_ws(
             upstream_url,
+            connect_fn=websockets.connect,
             subprotocols=["binary"],
             max_size=None,
             max_queue=None,
@@ -254,8 +256,9 @@ async def session_websockify_proxy(websocket: WebSocket, sandbox_id: str) -> Non
     await websocket.accept()
     upstream_url = session_service.upstream_ws_url(sandbox, str(websocket.query_params))
     try:
-        upstream = await websockets.connect(
+        upstream = await connect_internal_ws(
             upstream_url,
+            connect_fn=websockets.connect,
             max_size=None,
             max_queue=None,
             ping_interval=20,

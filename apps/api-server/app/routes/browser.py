@@ -2,7 +2,6 @@ import asyncio
 from contextlib import suppress
 
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
-import websockets
 
 from app.auth.tickets import verify_ticket
 from app.deps import get_base_url, get_current_subject, require_sandbox
@@ -14,6 +13,7 @@ from app.schemas.common import ApiEnvelope, ok
 from app.schemas.sandbox import CreateCdpTicketRequest, CreateCdpTicketResponse
 from app.services.cdp_access import canonical_sandbox_id, issue_cdp_ticket_response
 from app.services.browser import browser_service
+from app.utils.ws import connect_internal_ws
 
 router = APIRouter(prefix="/sandbox/{sandbox_id}", tags=["browser"])
 
@@ -97,7 +97,7 @@ async def cdp_browser_proxy(websocket: WebSocket, sandbox_id: str) -> None:
 
     try:
         # Full accessibility trees and CDP screenshots can exceed websockets' 1 MiB default.
-        async with websockets.connect(
+        async with connect_internal_ws(
             upstream_url, ping_interval=20, ping_timeout=20, max_queue=100, max_size=16 * 1024 * 1024,
         ) as upstream:
             async def client_to_upstream() -> None:

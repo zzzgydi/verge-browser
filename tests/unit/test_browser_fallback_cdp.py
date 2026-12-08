@@ -45,7 +45,7 @@ async def test_upstream_browser_version_normalizes_exec_fallback_websocket_url(m
 
         get = fake_get
 
-    monkeypatch.setattr("app.services.browser.httpx.AsyncClient", lambda timeout=2.0: FakeClient())
+    monkeypatch.setattr("app.services.browser.httpx.AsyncClient", lambda timeout=2.0, **kwargs: FakeClient())
     monkeypatch.setattr(
         service,
         "_browser_version_via_exec",

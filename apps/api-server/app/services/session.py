@@ -39,7 +39,7 @@ class SessionService:
         if sandbox.status in {SandboxStatus.FAILED, SandboxStatus.STOPPED} or sandbox.container_id is None:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="session unavailable")
         try:
-            async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+            async with httpx.AsyncClient(timeout=15.0, follow_redirects=True, trust_env=False) as client:
                 upstream = await client.get(self.upstream_http_url(sandbox, asset_path, query))
         except Exception as exc:
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="session proxy unavailable") from exc

@@ -10,12 +10,12 @@ from typing import Any
 from urllib.parse import urlparse, urlunparse
 
 import httpx
-import websockets
 from fastapi import HTTPException, status
 
 from app.models.sandbox import BrowserEngine, SandboxKind, SandboxRecord, SandboxStatus
 from app.schemas.browser import BrowserAction, BrowserActionType, BrowserActionsRequest, BrowserActionsResponse, ScreenshotEnvelope, ScreenshotMetadata, ScreenshotType
 from app.services.docker_adapter import docker_adapter
+from app.utils.ws import connect_internal_ws
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +28,12 @@ class CdpClient:
         self._ws = None
 
     async def __aenter__(self) -> "CdpClient":
-        self._ws = await websockets.connect(self.ws_url, ping_interval=20, ping_timeout=20, max_queue=100)
+        self._ws = await connect_internal_ws(
+            self.ws_url,
+            ping_interval=20,
+            ping_timeout=20,
+            max_queue=100,
+        )
         return self
 
     async def __aexit__(self, exc_type, exc, tb) -> None:
@@ -85,7 +90,7 @@ class BrowserService:
         url = f"http://{sandbox.runtime.host}:{sandbox.runtime.cdp_port}/json/version"
         used_exec_fallback = False
         try:
-            async with httpx.AsyncClient(timeout=2.0) as client:
+            async with httpx.AsyncClient(timeout=2.0, trust_env=False) as client:
                 response = await client.get(url)
                 response.raise_for_status()
             payload = response.json()
@@ -263,7 +268,7 @@ import -window {window_id} png:-'''
             sandbox.container_id,
             self._with_display(
                 sandbox,
-                "python3 - <<'PY'\nimport urllib.request\nprint(urllib.request.urlopen('http://127.0.0.1:9222/json/version', timeout=2).read().decode())\nPY",
+                "python3 - <<'PY'\nimport urllib.request\nopener = urllib.request.build_opener(urllib.request.ProxyHandler({}))\nprint(opener.open('http://127.0.0.1:9222/json/version', timeout=2).read().decode())\nPY",
             ),
         )
         if proc.returncode != 0:

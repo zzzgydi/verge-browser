@@ -94,7 +94,7 @@ async def test_browser_version_starting_probe_failure_logs_without_traceback(mon
 
         get = fake_get
 
-    monkeypatch.setattr("app.services.browser.httpx.AsyncClient", lambda timeout=2.0: FakeClient())
+    monkeypatch.setattr("app.services.browser.httpx.AsyncClient", lambda timeout=2.0, **kwargs: FakeClient())
     monkeypatch.setattr(service, "_browser_version_via_exec", lambda sandbox: {"Browser": "Chromium"})
 
     with caplog.at_level("INFO", logger="app.services.browser"):
@@ -126,7 +126,7 @@ async def test_browser_version_running_probe_failure_logs_with_traceback(monkeyp
 
         get = fake_get
 
-    monkeypatch.setattr("app.services.browser.httpx.AsyncClient", lambda timeout=2.0: FakeClient())
+    monkeypatch.setattr("app.services.browser.httpx.AsyncClient", lambda timeout=2.0, **kwargs: FakeClient())
     monkeypatch.setattr(service, "_browser_version_via_exec", lambda sandbox: {"Browser": "Chromium"})
 
     with caplog.at_level("WARNING", logger="app.services.browser"):

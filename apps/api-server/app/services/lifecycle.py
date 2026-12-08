@@ -477,7 +477,7 @@ class SandboxLifecycleService:
     async def _session_ready(self, sandbox: SandboxRecord) -> bool:
         path = "/" if sandbox.kind == SandboxKind.XPRA else "/vnc.html"
         try:
-            async with httpx.AsyncClient(timeout=2.0) as client:
+            async with httpx.AsyncClient(timeout=2.0, trust_env=False) as client:
                 response = await client.get(f"http://{sandbox.runtime.host}:{sandbox.runtime.session_port}{path}")
                 return response.status_code < 500
         except Exception:
